@@ -33,6 +33,12 @@ public final class ProtocolTest {
             for(int y=0;y<=430;y++)check(Math.abs(v.inverseY(v.y(y))-y)<.001,"viewport touch inverse "+y);
             check(v.body>0&&v.rail>0,"positive viewport segments");
         }
+        for(int i=0;i<7;i++){double lo=i<3?0:-37.5,hi=i<3?84:24;check(Math.abs(GraphMath.faderY(i,lo)-331)<.01,"full lower travel");check(Math.abs(GraphMath.faderY(i,hi)-131)<.01,"full upper travel");
+            for(double val=lo;val<=hi;val+=.5)check(Math.abs(GraphMath.faderValue(i,GraphMath.faderY(i,val))-val)<.001,"fader inverse");}
+        check(Math.abs(GraphMath.crossover(2,true,1000,1000)+3.0103)<.001,"BW12 cutoff");
+        check(Math.abs(GraphMath.crossover(7,false,1000,1000)+6.0206)<.001,"LR24 cutoff");
+        check(GraphMath.crossover(0,true,1000,20)==0,"bypass flat");
+        check(GraphMath.compressor(-30,-20,4)==-30&&GraphMath.compressor(0,-20,4)==-15,"compressor response");
         if(args.length>0){try(java.util.stream.Stream<Path> paths=Files.list(Paths.get(args[0]))){
             for(Path f:(Iterable<Path>)paths.sorted()::iterator)if(f.toString().endsWith(".k500")){
                 byte[] b=Files.readAllBytes(f);byte[] image=State.slot(b);

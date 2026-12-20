@@ -9,10 +9,10 @@ python3 "$ROOT/tools/generate_uaudio_presets.py" --source "$ROOT/resources/prese
 cp "$WORK"/generated/*.k500 "$WORK/presets/"
 SRC="$ROOT/android/app/src/main/java/com/sonkupik/k500"
 if command -v javac >/dev/null; then
- javac -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$ROOT/android/tests/ProtocolTest.java"
+ javac -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$ROOT/android/tests/ProtocolTest.java"
 else
  : "${K500_ECJ:?Set K500_ECJ or install JDK}"
- java -jar "$K500_ECJ" -source 17 -target 17 -proc:none -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$ROOT/android/tests/ProtocolTest.java"
+ java -jar "$K500_ECJ" -source 17 -target 17 -proc:none -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$ROOT/android/tests/ProtocolTest.java"
 fi
 java -cp "$WORK/classes" com.sonkupik.k500.ProtocolTest "$WORK/presets" > "$WORK/hashes"
 PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$WORK" <<'PY'

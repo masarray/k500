@@ -31,6 +31,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         try{official=getAssets().list("presets");Arrays.sort(official);try(InputStream in=getAssets().open("presets/"+official[0])){session.preview(Scene.read(in));}panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
         catch(Exception e){TextView error=new TextView(this);error.setText("K500 cannot load design assets: "+e.getMessage());setContentView(error);}
     }
+    @Override public void onBackPressed(){if(panel!=null&&panel.back())return;super.onBackPressed();}
     void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894|1024|512);}
     @Override public void onWindowFocusChanged(boolean has){super.onWindowFocusChanged(has);if(has)immersive();}
     @Override protected void onDestroy(){stopScan();if(session!=null)session.disconnect();super.onDestroy();}

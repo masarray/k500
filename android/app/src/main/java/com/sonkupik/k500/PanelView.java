@@ -2,7 +2,6 @@ package com.sonkupik.k500;
 
 import android.graphics.*;
 import android.view.*;
-import android.app.AlertDialog;
 import java.util.*;
 import java.util.function.Function;
 import static com.sonkupik.k500.Protocol.*;
@@ -10,6 +9,7 @@ import static com.sonkupik.k500.Protocol.*;
 /** Stable native design-space nodes; pointer capture does not depend on model rebuild. */
 final class PanelView extends View implements Scene.Overlay {
     final MainActivity a;final Scene scene;Scene.Node root;
+    GraphicEditor editor;boolean swallowEditorRelease;int eqBack=0;
     int screen=0,zone=0,mic=0,eqSection=2,band=1,focus=0;
     Viewport viewport=new Viewport(932,430);byte[] m;
     final Map<String,String> texts=new HashMap<>();final Map<String,Float> dys=new HashMap<>(),dxs=new HashMap<>(),widths=new HashMap<>();
@@ -22,7 +22,8 @@ final class PanelView extends View implements Scene.Overlay {
     final byte[][] compare=new byte[9][];boolean lastOnline;
     boolean eqGesture=false;float lastX,lastY;
     PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
-    void page(int n){screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
+    boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen!=0){page(0);return true;}return false;}
+    void page(int n){editor=null;screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
     private boolean online(){return a.session.live();}
     private void need(){a.message(online()?"Control not available for this K500 state":"Connect to K500 to control hardware");}
     private void put(String id,String text){texts.put(id,text);}
@@ -42,21 +43,22 @@ final class PanelView extends View implements Scene.Overlay {
         m=a.session.state();
         if(screen==0&&m!=null){for(int i=0;i<7;i++){
             double v=State.volume(m,i);put(mixValues[i],i<3?Integer.toString((int)v):db(v));Scene.Node cap=root.byId(mixCaps[i]);
-            if(cap!=null){float center=i<3?331-(float)v/84*200:198-(float)v*(v>=0?67f/24f:67f/37.5f);shift(mixCaps[i],center-cap.h/2-cap.ay());}
+            if(cap!=null){float center=GraphMath.faderY(i,v);shift(mixCaps[i],center-cap.h/2-cap.ay());}
         }}
         if(screen==1&&m!=null){
-            put("197:6397",State.EQ_COUNTS[eqSection]+"-BAND EQUALIZER · "+State.EQ_NAMES[eqSection]);
+            put("197:6397","‹  "+State.EQ_COUNTS[eqSection]+"-BAND EQUALIZER · "+State.EQ_NAMES[eqSection]);
             put("197:6398",online()?"K500 RESPONSE":"PRESET RESPONSE");
             int t=State.type(m,eqSection,band);put("197:6482","BAND "+(band+1)+" · "+(t==16?"LOW SHELF":t==32?"HIGH SHELF":"BELL"));
             put("197:6485",hz(State.hz(m,eqSection,band)));put("197:6488",db(State.gain(m,eqSection,band)/10.0));put("197:6491",String.format(Locale.US,"%.2f",State.q(m,eqSection,band)/10.0));
             for(int j=0;j<7;j++){
                 hidden.add("197:"+(6499+j*4));
             }
-            // Native curve / handles replace only Figma preview geometry.
-            for(int id=6439;id<=6460;id+=3)hidden.add("197:"+id);
-            for(int id=6463;id<=6479;id+=2)hidden.add("197:"+id);
+            // Native plot owns every grid/axis/curve/handle; no Figma fixture labels.
+            hidden.add("197:6399");
+            for(int id=6400;id<=6480;id++)hidden.add("197:"+id);
         }
         if(screen==2&&m!=null){
+            hidden.addAll(Arrays.asList("198:6185","198:6198","198:6211","198:6224","198:6151","198:6154"));
             put("198:6150",Integer.toString(read(1)));put("198:6175",mic==0?"MIC A SETTINGS":"MIC B SETTINGS");
             slider("198:6164","198:6166","198:6167",read(0xb)/84f,224,""+read(0xb));
             slider("198:6169","198:6171","198:6172",read(0xa)/84f,224,""+read(0xa));
@@ -111,6 +113,10 @@ final class PanelView extends View implements Scene.Overlay {
         if(n.t.equals("K500 NOT CONNECTED"))return online()?"K500 · BLUETOOTH LE":a.session.busy()?"READING DEVICE":a.session.connected()?"TAP HERE TO SYNC":"LOCAL EDITOR";
         return texts.getOrDefault(n.id,n.t);
     }
+    @Override public int foreground(Scene.Node n){
+        if(screen==1&&(n.id.equals("197:6482")||n.id.equals("197:6485")||n.id.equals("197:6488")||n.id.equals("197:6491")))return colors[band];
+        return n.fg;
+    }
     @Override public boolean hide(Scene.Node n){return hidden.contains(n.id);}
     @Override public float dy(Scene.Node n){return dys.getOrDefault(n.id,0f);}
     @Override public float dx(Scene.Node n){return dxs.getOrDefault(n.id,0f);}
@@ -122,12 +128,13 @@ final class PanelView extends View implements Scene.Overlay {
         // rails and flexible mixer body. Direct child bounds never cross rails.
         scene.renderBackground(canvas,root,this,viewport);
         drawZone(canvas,0,Viewport.TOP,viewport.rail);
-        drawZone(canvas,Viewport.BOTTOM,Viewport.H,viewport.rail);
+        drawZone(canvas,Viewport.BOTTOM,Viewport.H,viewport.footer);
         int save=canvas.save();canvas.translate(0,viewport.headEnd);canvas.scale(viewport.sx,viewport.body);canvas.translate(0,-Viewport.TOP);
-        scene.renderZone(canvas,root,this,Viewport.TOP,Viewport.BOTTOM,viewport.sx/viewport.body);
-        if(screen==1&&m!=null)drawEq(canvas);
+        if(editor!=null){editor.draw(canvas,viewport);canvas.restoreToCount(save);return;}
+        scene.renderZone(canvas,root,this,Viewport.TOP,Viewport.BOTTOM,viewport.unit/viewport.sx,viewport.unit/viewport.body);
+        if(screen==1&&m!=null){drawEq(canvas);drawEqInspector(canvas);}
         if(m!=null&&screen==7)for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
-        if(m!=null&&screen==2){drawHardwareKey(canvas,19,167,110,46,"MIC A",mic==0,0xff48e79e);drawHardwareKey(canvas,134,167,110,46,"MIC B",mic==1,0xff48e79e);}
+        if(m!=null&&screen==2){drawMicPreviews(canvas);drawHardwareKey(canvas,19,167,110,46,"MIC A",mic==0,0xff48e79e);drawHardwareKey(canvas,134,167,110,46,"MIC B",mic==1,0xff48e79e);}
         if(m!=null&&screen==4)for(int i=0;i<4;i++)drawHardwareKey(canvas,176,109+i*72,64,40,"EDIT",zone==i,0xffff9253);
         if((screen==5||screen==8)&&a.session.slot()>0){int i=a.session.slot()-1;float x=18+(i%2)*140,y=109+(i/2)*51;p.setColor(0xff4ed5c7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);canvas.drawRoundRect(x+1,y+1,x+136,y+46,4,4,p);p.setStyle(Paint.Style.FILL);}
         if(screen==3&&m!=null)drawFx(canvas);
@@ -135,14 +142,39 @@ final class PanelView extends View implements Scene.Overlay {
     }
     private void drawZone(Canvas canvas,float from,float to,float sy){
         int save=canvas.save();canvas.translate(0,viewport.y(from));canvas.scale(viewport.sx,sy);canvas.translate(0,-from);
-        scene.renderZone(canvas,root,this,from,to,viewport.sx/sy);canvas.restoreToCount(save);
+        Scene.Node source=root;
+        if(from==0&&screen==1)source=scene.pages.get(Scene.IDS[eqSection<2?2:eqSection==2?1:eqSection<7?4:3]);
+        scene.renderZone(canvas,source,this,from,to,viewport.unit/viewport.sx,from>=Viewport.BOTTOM?1:viewport.unit/sy);canvas.restoreToCount(save);
+    }
+    private void drawMicPreviews(Canvas c){
+        final float[] left={289,605,289,605},top={148,148,279,279};
+        for(int kind=0;kind<4;kind++){
+            float l=left[kind],t=top[kind],r=l+201,b=t+56;
+            p.setStyle(Paint.Style.FILL);p.setColor(0xff0a1317);c.drawRect(l,t,r,b,p);
+            for(int j=1;j<=3;j++){p.setColor(0xff26373d);p.setStrokeWidth(.75f);c.drawLine(l,t+14*j,r,t+14*j,p);}
+            if(kind==3){int level=read(0x1b);for(int j=0;j<4;j++){float x=l+7+j*48;p.setColor(j<level?0xfff6a879:0xff2c3d43);c.drawRoundRect(x,t+16,x+41,b-16,3,3,p);}drawText(c,"LEVEL "+level,r-30,b-5,9,0xffd5b6a2);continue;}
+            Path path=new Path();double[][] eq=null;
+            if(kind==0){int count=State.EQ_COUNTS[mic];eq=new double[count][];for(int j=0;j<count;j++)eq[j]=biquad(State.hz(m,mic,j),State.q(m,mic,j)/10.0,State.gain(m,mic,j)/10.0,State.type(m,mic,j));}
+            for(int j=0;j<=100;j++){float n=j/100f,x=l+n*201,y;
+                if(kind==1){double in=-60+n*60;double out=GraphMath.compressor(in,read(0xf)-50,Math.max(1,read(0x10)));y=b-(float)((out+60)/60)*56;}
+                else if(kind==2){double f=fromLog(n);double d=GraphMath.crossover(read(xoType(mic,true)),true,f16(xoField(mic,true)),f)+GraphMath.crossover(read(xoType(mic,false)),false,f16(xoField(mic,false)),f);y=t+GraphMath.clamp((float)-d/48,0,1)*56;}
+                else{double d=0;for(double[] co:eq)d+=response(co,fromLog(n));y=t+28-GraphMath.clamp((float)d,-24,24)/24*28;}
+                if(j==0)path.moveTo(x,y);else path.lineTo(x,y);
+            }
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.8f);p.setColor(kind==0?0xff67e8ad:kind==1?0xff73d9ec:0xffefcc70);c.drawPath(path,p);p.setStyle(Paint.Style.FILL);
+        }
+    }
+    private void drawEqInspector(Canvas c){
+        float[] fraction={logNorm(State.hz(m,eqSection,band)),(State.gain(m,eqSection,band)+240)/480f,(float)(Math.log(Math.max(1,State.q(m,eqSection,band)))/Math.log(250))};
+        for(int i=0;i<3;i++){float y=132+i*56,x=742+166*fraction[i];p.setStyle(Paint.Style.FILL);p.setColor(0xff081216);c.drawRoundRect(742,y-2,908,y+2,2,2,p);p.setColor(colors[band]);c.drawRoundRect(742,y-2,x,y+2,2,2,p);int save=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);c.drawCircle(x,y,5,p);c.restoreToCount(save);}
     }
     private void drawHardwareKey(Canvas c,float x,float y,float width,float height,String text,boolean active,int color){
         Bitmap skin=scene.image(active?"ff2d7092e6a5a68a.png":"731dba4a075d2e68.png");if(skin==null)return;
+        int saved=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x+width/2,y+height/2);
         float w=Math.min(width-2,(height-2)*72/37f),hh=w*37/72f,left=x+(width-w)/2,top=y+(height-hh)/2;
         p.setColor(Color.WHITE);p.setStyle(Paint.Style.FILL);c.drawBitmap(skin,null,new RectF(left,top,left+w,top+hh),p);
         if(active){p.setColor(color);if(android.os.Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.COLOR);c.drawRoundRect(left+w*.035f,top+hh*.045f,left+w*.965f,top+hh*.865f,4,4,p);if(android.os.Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.SRC_OVER);}
-        drawText(c,text,x+width/2,y+height/2+2,11,active?Color.WHITE:0xff101b20);
+        p.setTypeface(scene.editorTypeface());p.setTextSize(11);p.setTextAlign(Paint.Align.CENTER);p.setColor(active?Color.WHITE:0xff101b20);c.drawText(text,x+width/2,y+height/2-(p.ascent()+p.descent())/2,p);c.restoreToCount(saved);
     }
     private void drawFx(Canvas c){
         p.setColor(0xff0c1114);p.setStyle(Paint.Style.FILL);c.drawRect(47,117,439,215,p);c.drawRect(509,117,901,215,p);
@@ -151,12 +183,18 @@ final class PanelView extends View implements Scene.Overlay {
         p.setStyle(Paint.Style.STROKE);p.setColor(0xffd79af9);p.setStrokeWidth(1.8f);c.drawPath(path,p);
         int repeats=file(0x7c),delay=f16(0xcc);p.setColor(0xff79e4f4);for(int i=0;i<=repeats;i++){float pos=509+i*delay*392/1000f;if(pos>901)break;float amp=(float)(file(0x7b)/100.0*Math.pow(.7,i));c.drawLine(pos,214,pos,214-amp*93,p);}p.setStyle(Paint.Style.FILL);
     }
-    private static float logNorm(int hz){return (float)(Math.log(Math.max(20,hz)/20.0)/Math.log(1000));}
-    private static int fromLog(float t){return (int)Math.round(20*Math.pow(1000,Math.max(0,Math.min(1,t))));}
+    private static float logNorm(int hz){return GraphMath.frequencyPosition(hz);}
+    private static int fromLog(float t){return GraphMath.frequency(t);}
     private float eqX(int b){return 42+655*logNorm(State.hz(m,eqSection,b));}
     private float eqY(int b){return 205.5f-State.gain(m,eqSection,b)/10f*231/48;}
     private void drawEq(Canvas c){
         int count=State.EQ_COUNTS[eqSection];
+        p.setStyle(Paint.Style.FILL);p.setColor(0xff0a1115);c.drawRect(42,90,697,321,p);
+        for(int hz:new int[]{20,50,100,200,500,1000,2000,5000,10000,20000}){
+            float x=42+655*logNorm(hz);p.setColor(0xff26353b);p.setStrokeWidth(.7f);c.drawLine(x,90,x,321,p);
+            drawText(c,hz>=1000?(hz/1000)+"k":""+hz,x,336,9,0xffa8b8bc);
+        }
+        for(int db=-24;db<=24;db+=6){float y=205.5f-db*231/48;p.setColor(db==0?0xff465b61:0xff26353b);p.setStrokeWidth(db==0?1.2f:.7f);c.drawLine(42,y,697,y,p);drawText(c,(db>0?"+":"")+db,27,y+3,9,0xffa8b8bc);}
         // Exact biquad response at 48 kHz for each native PEQ band. Device internal sample rate not yet identified.
         double[][] coefficients=new double[count][];for(int b=0;b<count;b++)coefficients[b]=biquad(State.hz(m,eqSection,b),State.q(m,eqSection,b)/10.0,State.gain(m,eqSection,b)/10.0,State.type(m,eqSection,b));
         float[] total=new float[161];int save=c.save();c.clipRect(42,90,697,321);
@@ -165,12 +203,12 @@ final class PanelView extends View implements Scene.Overlay {
         }p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.4f);p.setColor(colors[b]);c.drawPath(path,p);}
         path.reset();for(int i=0;i<=160;i++){float x=42+655*i/160f,y=205.5f-total[i]*231/48;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}
         p.setColor(0xff83f6f4);p.setStrokeWidth(2.5f);c.drawPath(path,p);c.restoreToCount(save);
-        for(int b=0;b<count;b++){float x=eqX(b),y=eqY(b);p.setStyle(Paint.Style.FILL);p.setColor(0xff102126);c.drawCircle(x,y,13,p);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(b==band?2.5f:1.5f);p.setColor(colors[b]);c.drawCircle(x,y,13,p);p.setStyle(Paint.Style.FILL);drawText(c,""+(b+1),x,y+4,11,colors[b]);
+        for(int b=0;b<count;b++){float x=eqX(b),y=eqY(b);int hs=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);p.setStyle(Paint.Style.FILL);p.setColor(0xff102126);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(b==band?2.5f:1.5f);p.setColor(colors[b]);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.FILL);p.setTextSize(10);p.setTextAlign(Paint.Align.CENTER);c.drawText(""+(b+1),x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(hs);
             float w=714f/count,left=8+b*w;p.setColor(b==band?0xff22373d:0xff10181b);c.drawRoundRect(left,358,left+w-4,398,4,4,p);
             p.setColor(colors[b]);c.drawRect(left,358,left+w-4,359,p);drawText(c,"B"+(b+1)+" "+hz(State.hz(m,eqSection,b)),left+(w-4)/2,371,10,colors[b]);drawText(c,db(State.gain(m,eqSection,b)/10.0),left+(w-4)/2,389,10,0xffdce4e6);
         }
     }
-    private void drawText(Canvas c,String t,float x,float y,float size,int color){p.setStyle(Paint.Style.FILL);p.setColor(color);p.setTextSize(size);p.setTextAlign(Paint.Align.CENTER);int save=c.save();c.scale(1,viewport.sx/viewport.body,x,y);c.drawText(t,x,y,p);c.restoreToCount(save);}
+    private void drawText(Canvas c,String t,float x,float y,float size,int color){p.setStyle(Paint.Style.FILL);p.setColor(color);p.setTextSize(size);p.setTextAlign(Paint.Align.CENTER);int save=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);c.drawText(t,x,y,p);c.restoreToCount(save);}
     static double[] biquad(double f,double q,double gain,int type){
         f=Math.min(23500,Math.max(20,f));q=Math.max(.1,q);double A=Math.pow(10,gain/40),w=2*Math.PI*f/48000,cos=Math.cos(w),sin=Math.sin(w),alpha=sin/(2*q);
         if(type==0)return new double[]{1+alpha*A,-2*cos,1-alpha*A,1+alpha/A,-2*cos,1-alpha/A};
@@ -190,14 +228,20 @@ final class PanelView extends View implements Scene.Overlay {
         if(type<0||type>7){if(end)a.message("Filter type is not known from readback");return;}
         edit("xo"+s+hp,b->{int tail=s<2?u(b[0x16]):s==2?u(b[0x1b]):0;State.putFile16(b,xoField(s,hp),freq);b[xoType(s,hp)]=(byte)type;return frame(0x11,xoSelector(s,hp),type,freq&255,freq>>8,tail);},end);
     }
+    private GraphicEditor.Param param(String name,String unit,int lo,int hi,int color,boolean log,java.util.function.IntSupplier read,GraphicEditor.Change change){
+        return new GraphicEditor.Param(name,unit,lo,hi,color,log,read,change);
+    }
+    private void open(String title,int kind,GraphicEditor.Param[] params,GraphicEditor.Param[] filters){
+        editor=new GraphicEditor(title,kind,params,filters,()->{editor=null;invalidate();},scene.editorTypeface());drag=-1;invalidate();
+    }
     private void crossoverDialog(int s){
-
         if(s>=7){fxDetails(s==7?0:1);return;}
-        new AlertDialog.Builder(a).setTitle("Crossover · "+State.EQ_NAMES[s]).setItems(new String[]{"High-pass frequency","Low-pass frequency","High-pass filter","Low-pass filter"},(d,i)->{
-            boolean hp=i%2==0;
-            if(i<2)a.valueDialog(hp?"HPF · Hz":"LPF · Hz",f16(xoField(s,hp)),20,20000,v->crossover(s,hp,v,read(xoType(s,hp)),true));
-            else new AlertDialog.Builder(a).setTitle("Filter type").setItems(new String[]{"Bypass","Bessel 12","Butterworth 12","Bessel 18","Butterworth 18","Bessel 24","Butterworth 24","Linkwitz-Riley 24"},(x,t)->crossover(s,hp,f16(xoField(s,hp)),t,true)).show();
-        }).show();
+        GraphicEditor.Param[] values=new GraphicEditor.Param[2],types=new GraphicEditor.Param[2];
+        for(int i=0;i<2;i++){final boolean hp=i==0;String name=hp?"HIGH PASS":"LOW PASS";int color=hp?GraphicEditor.HP:GraphicEditor.LP;
+            values[i]=param(name,"Hz",20,20000,color,true,()->f16(xoField(s,hp)),(v,end)->crossover(s,hp,v,read(xoType(s,hp)),end));
+            types[i]=param(name,"",0,7,color,false,()->read(xoType(s,hp)),(v,end)->crossover(s,hp,f16(xoField(s,hp)),v,end));
+        }
+        open(State.EQ_NAMES[s]+" · CROSSOVER",GraphicEditor.CROSSOVER,values,types);
     }
     private void compareEq(){
         if(m==null){need();return;}
@@ -207,32 +251,48 @@ final class PanelView extends View implements Scene.Overlay {
         for(int i=0;i<State.EQ_COUNTS[s];i++){final int b=i,p=i*5;edit("eq"+s+":"+b,mem->{int hz=u16(previous,p),q=u(previous[p+2]),t=u(previous[p+3])&0x30,g=((u(previous[p+3])&128)!=0?-1:1)*u(previous[p+4]);int dst=State.eqOffset(s,b);System.arraycopy(previous,p,mem,dst,5);return Protocol.eq(State.EQ_IDS[s],b,hz,q,t,g);},i==State.EQ_COUNTS[s]-1);}
         a.message("A/B switched");
     }
-    private void eqPage(int s){eqSection=s;band=0;page(1);}
-    private void micComp(){
-
-        String[] options={"Threshold · dB","Ratio","Attack · ms","Release · 0.1 s"};
-        int[] offsets={0xf,0x10,0x11,0x12},mins={-50,1,1,1},maxs={0,100,100,50};
-        new AlertDialog.Builder(a).setTitle("MIC Compressor").setItems(options,(d,i)->a.valueDialog(options[i],read(offsets[i])-(i==0?50:0),mins[i],maxs[i],v->edit("mic",b->{b[offsets[i]]=(byte)(v+(i==0?50:0));return State.mic(b);},true))).show();
+    private void eqPage(int s){eqBack=screen;eqSection=s;band=0;page(1);}
+    private void micComp(){compressor(-1);}
+    private void compressor(int z){
+        int base=z<0?0:State.outputBase(z);
+        String[] names={"THRESHOLD","RATIO","ATTACK","RELEASE"},units={"dB","ratio","ms","0.1s"};
+        int[] offsets=z<0?new int[]{0xf,0x10,0x11,0x12}:new int[]{base+12,base+13,base+14,base+15};
+        int[] lo={-50,1,1,1},hi={0,100,100,50};
+        GraphicEditor.Param[] ps=new GraphicEditor.Param[4];
+        for(int i=0;i<4;i++){final int j=i,off=offsets[i],bias=i==0?50:0;
+            ps[i]=param(names[i],units[i],lo[i],hi[i],i==0?GraphicEditor.AMBER:GraphicEditor.CYAN,i==1,
+                ()->(z<0?read(off):file(off))-bias,(v,end)->edit(z<0?"mic":"output"+z,b->{if(z<0)b[off]=(byte)(v+bias);else State.put(b,off,v+bias);return z<0?State.mic(b):State.output(b,z);},end));
+        }
+        open((z<0?"MIC":State.EQ_NAMES[z+3])+" · COMPRESSOR",GraphicEditor.COMPRESSOR,ps,null);
     }
     private void outputDetail(int kind){
         int z=zone,base=State.outputBase(z);
-        if(kind==0){eqPage(z+3);return;}if(kind==3){crossoverDialog(z+3);return;}
-        String[] labels=kind==1?new String[]{"Threshold · dB","Ratio","Attack · ms","Release · 0.1 s"}:new String[]{"Mic Direct","Music","Reverb","Echo"};
-        int[] offsets=kind==1?new int[]{12,13,14,15}:new int[]{4,6,8,10};
-        int[] lo=kind==1?new int[]{-50,1,1,1}:new int[]{0,0,0,0},hi=kind==1?new int[]{0,100,100,50}:new int[]{100,100,100,100};
-        new AlertDialog.Builder(a).setTitle(State.EQ_NAMES[z+3]+(kind==1?" compressor":" routing")).setItems(labels,(d,i)->a.valueDialog(labels[i],file(base+offsets[i])-(kind==1&&i==0?50:0),lo[i],hi[i],v->edit("output"+z,b->{State.put(b,base+offsets[i],v+(kind==1&&i==0?50:0));return State.output(b,z);},true))).show();
+        if(kind==0){eqPage(z+3);return;}if(kind==3){crossoverDialog(z+3);return;}if(kind==1){compressor(z);return;}
+        String[] names={"MIC","MUSIC","REVERB","ECHO"};int[] offsets={4,6,8,10};
+        GraphicEditor.Param[] ps=new GraphicEditor.Param[4];
+        for(int i=0;i<4;i++){final int f=base+offsets[i];ps[i]=param(names[i],"%",0,100,colors[i],false,()->file(f),(v,end)->edit("output"+z,b->{State.put(b,f,v);return State.output(b,z);},end));}
+        open(State.EQ_NAMES[z+3]+" · MIX ROUTING",GraphicEditor.ROUTING,ps,null);
     }
-    private void anti(){a.valueDialog("Anti-feedback level",read(0x1b),0,4,v->edit("mic",b->{b[0x1b]=(byte)(int)v;return State.mic(b);},true));}
-    private void delay(int side){int z=zone;if(z>=2&&side==1)return;int f=new int[]{0xd4,0xd8,0xdc,0xde}[z]+side*2;
-        a.valueDialog("Delay · ms",f16(f),0,50,v->edit("output"+z,b->{State.putFile16(b,f,v);return State.output(b,z);},true));}
+    private void anti(){open("MIC · ANTI-FEEDBACK",GraphicEditor.LEVEL,new GraphicEditor.Param[]{param("SUPPRESSION LEVEL","",0,4,GraphicEditor.AMBER,false,()->read(0x1b),(v,end)->edit("mic",b->{b[0x1b]=(byte)v;return State.mic(b);},end))},null);}
+    private void delay(int side){
+        int z=zone,n=z<2?2:1,base=new int[]{0xd4,0xd8,0xdc,0xde}[z];
+        GraphicEditor.Param[] ps=new GraphicEditor.Param[n];
+        for(int i=0;i<n;i++){final int f=base+2*i;ps[i]=param(n==1?"DELAY":i==0?"LEFT":"RIGHT","ms",0,50,i==0?GraphicEditor.HP:GraphicEditor.LP,false,()->f16(f),(v,end)->edit("output"+z,b->{State.putFile16(b,f,v);return State.output(b,z);},end));}
+        open(State.EQ_NAMES[z+3]+" · DELAY",GraphicEditor.DELAY,ps,null);
+    }
     private void fxDetails(int type){
-        boolean rev=type==0;String[] labels=rev?new String[]{"HPF · Hz","LPF · Hz"}:new String[]{"HPF · Hz","LPF · Hz","Direct","Left pre-delay · ms","Right pre-delay · %","Equalizer"};
-        new AlertDialog.Builder(a).setTitle(rev?"Reverb":"Echo").setItems(labels,(d,i)->{
-            if(i==5){eqPage(8);return;}int f=rev?(i==0?0xc0:0xc2):new int[]{0xc4,0xc6,0x80,0xce,0x82}[i];boolean scalar=i==2||i==4;
-            int min=i==0?20:i==1?4000:i==4?-50:0,max=i==0?1000:i==1?16000:i==4?50:100;
-            a.valueDialog(labels[i],scalar?file(f)-(i==4?50:0):f16(f),min,max,v->edit(rev?"reverb":"echo",b->{if(scalar)State.put(b,f,v+(i==4?50:0));else State.putFile16(b,f,v);return rev?State.reverb(b):State.echo(b);},true));
-        }).show();
+        boolean rev=type==0;String key=rev?"reverb":"echo";
+        int[] fs=rev?new int[]{0xc0,0xc2}:new int[]{0xc4,0xc6,0x80,0xce,0x82};
+        String[] names={"HIGH PASS","LOW PASS","DIRECT","LEFT PRE-DELAY","RIGHT PRE-DELAY"};
+        String[] units={"Hz","Hz","%","ms","%"};
+        int[] lo={20,4000,0,0,-50},hi={1000,16000,100,100,50};
+        GraphicEditor.Param[] ps=new GraphicEditor.Param[fs.length];
+        for(int i=0;i<fs.length;i++){final int j=i,f=fs[i];boolean scalar=i==2||i==4;int bias=i==4?50:0;
+            ps[i]=param(names[i],units[i],lo[i],hi[i],i==0?GraphicEditor.HP:GraphicEditor.LP,i<2,()->scalar?file(f)-bias:f16(f),(v,end)->edit(key,b->{if(scalar)State.put(b,f,v+bias);else State.putFile16(b,f,v);return rev?State.reverb(b):State.echo(b);},end));
+        }
+        open((rev?"REVERB":"ECHO")+" · FILTERS",GraphicEditor.FX_FILTER,ps,null);
     }
+    private void scalar(String title,GraphicEditor.Param value){open(title,GraphicEditor.LEVEL,new GraphicEditor.Param[]{value},null);}
     private void fxSlider(int i,float t,boolean end){
         int[] fields={0x74,0x76,0xc8,0xca,0x7b,0x7c,0xcc,0x81},lo={0,0,500,0,0,0,0,0},hi={100,100,5000,100,100,10,1000,100};
         int v=Math.round(lo[i]+Math.max(0,Math.min(1,t))*(hi[i]-lo[i]));boolean rev=i<4;int f=fields[i];
@@ -241,7 +301,7 @@ final class PanelView extends View implements Scene.Overlay {
     private boolean inside(float x,float y,float l,float t,float r,float b){return x>=l&&x<=r&&y>=t&&y<=b;}
     private void tap(float x,float y){
         if(y<52&&x>=745&&a.session.connected()&&!online()){a.session.returnLive();return;}
-        if(y<52&&x>=150&&x<745){int tab=(int)((x-150)/85);if(tab==1){eqSection=2;band=1;}page(tab);return;}
+        if(y<52&&x>=150&&x<745){int tab=(int)((x-150)/85);if(tab==1){eqBack=screen==1?0:screen;eqSection=2;band=1;}page(tab);return;}
         if(screen==0){
             int i=(int)((x-8)/131);if(i<0||i>6)return;
             if(x<8+i*131+70&&y>=100&&y<=240){int button=(int)((y-109)/43);if(i==0){if(button==1)eqPage(2);else page(7);}
@@ -250,26 +310,22 @@ final class PanelView extends View implements Scene.Overlay {
             return;
         }
         if(screen==1){
+            if(y>=52&&y<88&&x<42){back();return;}
             if(y>=358&&x<722&&m!=null){band=clamp((int)((x-8)/(714f/State.EQ_COUNTS[eqSection])),0,State.EQ_COUNTS[eqSection]-1);invalidate();return;}
             if(y>=358&&x>=727&&x<823){crossoverDialog(eqSection);return;}
             if(y>=358&&x>=827&&x<924){compareEq();return;}
             if(inside(x,y,728,257,820,301)){if(m!=null)eq(band,State.hz(m,eqSection,band),State.q(m,eqSection,band),0,true);else need();return;}
             if(inside(x,y,823,257,915,301)){int s=eqSection;edit("bypass",b->State.bypass(b,s),true);return;}
-            if(x>=728&&x<=920&&y>=100&&y<=245&&m!=null){
-                int b=band;if(y<142)a.valueDialog("Frequency · Hz",State.hz(m,eqSection,b),20,20000,v->eq(b,v,State.q(m,eqSection,b),State.gain(m,eqSection,b),true));
-                else if(y<198)a.valueDialog("Gain · 0.1 dB",State.gain(m,eqSection,b),-240,240,v->eq(b,State.hz(m,eqSection,b),State.q(m,eqSection,b),v,true));
-                else a.valueDialog("Q · ×10",State.q(m,eqSection,b),1,250,v->eq(b,State.hz(m,eqSection,b),v,State.gain(m,eqSection,b),true));return;
-            }
         }
         if(screen==2){if(y>=167&&y<=214&&x<260){mic=x<130?0:1;invalidate();return;}if(y>=222&&y<=264&&x<260){if(x>=130)anti();else edit("miclink",b->{boolean v=u(b[State.fileOff(0x92)])==0;State.put(b,0x92,v?1:0);return v?frame(0x3c,1,1,0x9e):frame(0x3c,0,0,0xc4);},true);return;}
             if(x>=280&&y>=98&&y<358){if(y<220){if(x<594)eqPage(mic);else micComp();}else {if(x<594)crossoverDialog(mic);else anti();}return;}
-            if(inside(x,y,20,96,246,160))a.valueDialog("Mic Volume",read(1),0,read(0xb),v->volume(1,v,true));
+            if(inside(x,y,20,96,246,160))scalar("MIC · VOLUME",param("VOLUME","",0,Math.max(1,read(0xb)),GraphicEditor.LP,false,()->read(1),(v,end)->volume(1,v,end)));
         }
         if(screen==3&&y>=338&&y<388){if(x<315)fxDetails(0);else if(x<462)eqPage(7);else fxDetails(1);return;}
         if(screen==4){
             if(x<260&&y>=99&&y<385){zone=clamp((int)((y-99)/72),0,3);invalidate();return;}
             if(y>=259&&y<375&&x>=280){outputDetail(y<318?(x<592?0:1):(x<592?2:3));return;}
-            if(y>=97&&y<166&&x>=282&&x<440){a.valueDialog("Output level · 0.5 dB",(int)(State.volume(m,zone+3)*2),-75,48,v->volume(zone+3,v/2.0,true));return;}
+            if(y>=97&&y<166&&x>=282&&x<440){scalar(State.EQ_NAMES[zone+3]+" · LEVEL",param("LEVEL","0.5dB",-75,48,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
             if(y>=97&&y<166&&x>=450&&x<770){delay(x<610?0:1);return;}
             if(y>=103&&y<156&&x>=785)a.message("Output EQ link is not a verified K500 command");
         }
@@ -284,9 +340,9 @@ final class PanelView extends View implements Scene.Overlay {
             if(y>=173&&y<223&&x<447){if(x<225)a.find();else a.disconnect();return;}
             if(x>=465&&y>=97&&y<355){
                 int row=(int)((y-97)/43);
-                if(row==0)a.valueDialog("Music start volume",read(3),0,84,v->edit("music",b->{b[3]=(byte)(int)v;return State.music(b);},true));
+                if(row==0)scalar("MUSIC · START VOLUME",param("START VOLUME","",0,84,GraphicEditor.LP,false,()->read(3),(v,end)->edit("music",b->{b[3]=(byte)v;return State.music(b);},end)));
                 else if(row==1)edit("adj",b->{boolean on=u(b[0x8c])==0;b[0x8c]=(byte)(on?1:0);return frame(7,on?1:0,3);},true);
-                else if(row>=4&&row<=5){int off=row==4?0x8e:0x8d;a.valueDialog("Record level",read(off)+1,1,6,v->edit("record"+row,b->{b[off]=(byte)(v-1);return row==4?frame(0x3e,3,v-1,0x54):frame(0x3e,v-1,0,0);},true));}
+                else if(row>=4&&row<=5){int off=row==4?0x8e:0x8d;scalar("SYSTEM · RECORD LEVEL",param("LEVEL","",1,6,GraphicEditor.LP,false,()->read(off)+1,(v,end)->edit("record"+row,b->{b[off]=(byte)(v-1);return row==4?frame(0x3e,3,v-1,0x54):frame(0x3e,v-1,0,0);},end)));}
                 else a.message("Bluetooth name editing requires device-specific confirmation");return;
             }
         }
@@ -298,6 +354,7 @@ final class PanelView extends View implements Scene.Overlay {
     }
     private int identifyDrag(float x,float y){
         if(screen==0&&y>=102&&y<=356){int i=(int)((x-8)/131);if(i>=0&&i<7&&x>=8+i*131+70&&x<=8+i*131+106)return i;}
+        if(screen==1&&m!=null&&x>=728&&x<=920&&y>=90&&y<=249)return y<142?51:y<198?52:53;
         if(screen==1&&m!=null&&inside(x,y,40,90,699,321)){int nearest=0;float dist=Float.MAX_VALUE;for(int i=0;i<State.EQ_COUNTS[eqSection];i++){float d=(eqX(i)-x)*(eqX(i)-x)+(eqY(i)-y)*(eqY(i)-y);if(d<dist){dist=d;nearest=i;}}band=nearest;return 50;}
         if(screen==2&&x>=20&&x<=246){if(y>=293&&y<=321)return 20;if(y>=340&&y<=367)return 21;}
         if(screen==3&&y>=260&&y<=333){int i=x<462?0:4;float xx=x<462?x:x-462;if(xx>=242)i++;else if(xx<20)return -1;if(y>=300)i+=2;return 30+i;}
@@ -306,7 +363,8 @@ final class PanelView extends View implements Scene.Overlay {
         return -1;
     }
     private void drag(float x,float y,boolean end){
-        if(drag>=0&&drag<7){double v=drag<3?(331-y)/200*84:y<198?(198-y)/67*24:-(y-198)/67*37.5;volume(drag,drag<3?Math.max(0,Math.min(84,v)):Math.max(-37.5,Math.min(24,v)),end);return;}
+        if(drag>=0&&drag<7){volume(drag,GraphMath.faderValue(drag,y),end);return;}
+        if(drag>=51&&drag<=53&&m!=null){float t=GraphMath.clamp((x-742)/166,0,1);int hz=State.hz(m,eqSection,band),q=State.q(m,eqSection,band),g=State.gain(m,eqSection,band);if(drag==51)hz=fromLog(t);else if(drag==52)g=Math.round(t*480-240);else q=Math.round((float)Math.pow(250,t));eq(band,hz,q,g,end);return;}
         if(drag==50&&m!=null){
             int f=fromLog((x-42)/655f),g=clamp(Math.round((205.5f-y)/231*480),-240,240);int q=State.q(m,eqSection,band);eq(band,f,q,g,end);return;
         }
@@ -319,6 +377,12 @@ final class PanelView extends View implements Scene.Overlay {
     }
     @Override public boolean onTouchEvent(android.view.MotionEvent e){
         m=a.session.state();float x=viewport.inverseX(e.getX()),y=viewport.inverseY(e.getY());int action=e.getActionMasked();
+        if(swallowEditorRelease){if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)swallowEditorRelease=false;return true;}
+        if(editor!=null){
+            if(action==MotionEvent.ACTION_DOWN){gestureGeneration=a.session.editorGeneration();if(y<52){editor=null;swallowEditorRelease=true;tap(x,y);invalidate();return true;}}
+            if(gestureGeneration!=a.session.editorGeneration())return true;
+            GraphicEditor current=editor;if(current!=null){current.touch(action,x,y);if(editor==null&&action==MotionEvent.ACTION_DOWN)swallowEditorRelease=true;invalidate();}return true;
+        }
         if(action==MotionEvent.ACTION_DOWN){gestureGeneration=a.session.editorGeneration();downX=lastX=x;downY=lastY=y;drag=identifyDrag(x,y);eqGesture=false;pinch0=0;return true;}
         if(gestureGeneration!=a.session.editorGeneration()){drag=-1;eqGesture=false;return true;}
         if(action==MotionEvent.ACTION_POINTER_DOWN&&drag==50&&e.getPointerCount()>=2&&m!=null){pinch0=distance(e);q0=State.q(m,eqSection,band);eqGesture=true;return true;}

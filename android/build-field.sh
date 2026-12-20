@@ -33,7 +33,7 @@ KEYSTORE="${K500_FIELD_KEYSTORE:-$OUT/field-debug.jks}"
 if [[ ! -f "$KEYSTORE" ]]; then
   keytool -genkeypair -keystore "$KEYSTORE" -alias k500-field -storepass android -keypass android -dname "CN=K500 Field Test,O=SonKuPik" -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
 fi
-"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$OUT/SonKuPik-K500-0.2-FIELD.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/SonKuPik-K500-0.2-FIELD.apk"
-"$BT/aapt2" dump badging "$OUT/SonKuPik-K500-0.2-FIELD.apk" | head -8
-sha256sum "$OUT/SonKuPik-K500-0.2-FIELD.apk"
+"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$OUT/SonKuPik-K500-0.3-FIELD.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/SonKuPik-K500-0.3-FIELD.apk"
+"$BT/aapt2" dump badging "$OUT/SonKuPik-K500-0.3-FIELD.apk" | head -8
+sha256sum "$OUT/SonKuPik-K500-0.3-FIELD.apk"
