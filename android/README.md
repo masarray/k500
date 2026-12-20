@@ -1,0 +1,27 @@
+# SonKuPik K500 Android — 0.1 FIELD
+Native landscape remote, Android 9+; no WebView, DSP engine, account or network dependency. Desktop source remains untouched.
+
+- Figma version `2434967937369581754`, nine 932×430 design frames, original hardware assets and Plus Jakarta Sans. Scene JSON preserves editable element geometry and exact exported asset references. Canvas draws the elements, not a full-screen screenshot. Scene model built once, artwork cached, static glow bitmap cached, event-driven invalidation only.
+- The Android UI is a field candidate, not pixel-qualified. Advanced dialogs and non-Music EQ pages extend the design because the provided nine frames did not specify every desktop editor. Accessibility, physical display and FrameMetrics acceptance remain outstanding.
+- Native BT command frames `AA len8 body checksum` and K500 response parser `55 len16LE body checksum` follow desktop golden vectors; Bluetooth Read mode 0x63, USB mode 0x00. No direct USB-HID framing is transmitted through GATT.
+- User selects their device. Discover proprietary write + notify/indicate pairs; ambiguous pairs require selection. GATT UUIDs and BLE stream fragmentation have **not** been physically captured for K500 yet. A heartbeat and handshake must succeed, then all 939 readback bytes before enabling LIVE. No guessed writable characteristics beyond the explicitly selected proprietary pair.
+- Single serialized GATT/session owner. One in-flight ATT write and K500 request; bounded timeout, epoch invalidates stale callbacks, latest-value coalescing, no lock or blocking sleep, no replay of pending edits on reconnect. Bounded automatic reconnect after a live link loss, remembered successful device on next launch. UI desired values are not claimed as fresh device readback.
+- Exact desktop preset catalog: 41 tracked donor files + 10 canonical generated USB Audio companions; no changed preset data. Select is separate from offline read-only preview and explicit permanent single-slot transfer. Upload uses proven 0x41 -> 11 chunks 0x42/BD -> 0x43/BC -> recall/C0 -> full readback. No retry of uncertain permanent writes.
+- Current live coverage: master volumes, source/input, pitch, known Music bass/gate, EQ bands incl. pinch Q and A/B, captured crossovers, mic dynamics and anti-feedback, reverb/echo block controls, output level/routing/compression/delay, verified record/VR settings, single-slot store/recall. Read-only/unmapped: Music mid/mid-frequency/treble, output EQ link, BLE name and unsupported device features. Full desktop parity, multi-slot batch, exact device UUID/profile, actual Android rendering and performance are not yet qualified.
+- Android BLE APIs: https://developer.android.com/develop/connectivity/bluetooth/ble/ble-overview and https://developer.android.com/reference/android/bluetooth/BluetoothGatt.
+
+## Build and test
+Install Android SDK platform 35/build-tools 35.0.0 and JDK 17 or 21, Python 3, zip. No Gradle dependency is necessary.
+
+    export ANDROID_HOME=/path/to/sdk
+    bash android/tests/run-contracts.sh
+    bash android/build-field.sh
+
+The local field signing key is generated into ignored `android/build/`; retain it for same-signature field upgrades. It is not a production signing key. On an SDK-only host, set `K500_ECJ` to Eclipse compiler 3.38.0. Optional `K500_BUILD_TOOLS` handles SDK archive directory naming.
+
+## First field acceptance
+1. Install the signed FIELD APK and verify all nine landscape pages against Figma and gesture handling.
+2. Choose System → Find K500 → actual K500 BLE device. Record whether connection progresses through service discovery, heartbeat, handshake and 939-byte hydration.
+3. With a non-critical sound output, change one master volume, then verify device response/readback and disconnect/reconnect. Test EQ drag, pinch, rapidly changing faders.
+4. Confirm 10 native slots and 51 bundled presets; preview offline. Only test Store on an explicitly selected sacrificial slot after the normal live path is confirmed.
+5. Do not promote this APK to stable until real BLE device, visual, performance and complete feature acceptance.
