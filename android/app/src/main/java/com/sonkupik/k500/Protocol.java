@@ -6,7 +6,7 @@ import java.util.List;
 
 /** Native BT command framing from K500Frame / K500Protocol. No Android dependencies. */
 final class Protocol {
-    static final int MEMORY=939, BLOCK=58, SLOT=656, FILE=1144;
+    static final int MEMORY=939, BLOCK=58, BLE_BLOCK=52, SLOT=656, FILE=1144;
     static int u(byte b){return b&255;}
     static int u16(byte[] b,int p){return u(b[p])|(u(b[p+1])<<8);}
     static void put16(byte[] b,int p,int v){b[p]=(byte)v;b[p+1]=(byte)(v>>8);}
@@ -24,6 +24,32 @@ final class Protocol {
     static byte[] read(int off,int len){
         if(off<0||len<1||len>BLOCK||off+len>MEMORY)throw new IllegalArgumentException("read range");
         return frame(0x40,off&255,off>>8,len,0,0x63);
+    }
+    // Manufacturer Android K500 3.20 uses BLE-specific short reads and
+    // fixed 20/40-byte zero-padded writes, not the desktop SPP read suffix.
+    static byte[] bleRead(int off,int len){
+        if(off<0||len<1||len>BLE_BLOCK||off+len>MEMORY)throw new IllegalArgumentException("BLE read range");
+        return frame(0x40,off&255,off>>8,len,0);
+    }
+    static byte[] bleRecall(int slot){
+        if(slot<1||slot>10)throw new IllegalArgumentException("slot");
+        return frame(1,slot-1);
+    }
+    static boolean namedK500(String name){String n=name.toUpperCase(java.util.Locale.ROOT);return n.contains("K500")||n.equals("KTV")||n.startsWith("KTV_BLE")||n.startsWith("KTV BLE");}
+    static int bleChunkLength(int remaining,int payload){
+        if(remaining<=0||payload<20)throw new IllegalArgumentException("BLE payload");
+        return Math.min(remaining,payload>=40?40:20);
+    }
+    static byte[] blePacket(byte[] frame,int off,int payload){
+        int n=bleChunkLength(frame.length-off,payload);
+        byte[] packet=new byte[n>20?40:20];System.arraycopy(frame,off,packet,0,n);return packet;
+    }
+    static boolean bleIdentity(byte[] data){
+        return data.length>=22&&u(data[0])<10&&u(data[1])==23&&u(data[2])==1&&u(data[3])==2&&u(data[4])==5
+                &&u16(data,17)==MEMORY&&data[20]==0&&data[21]==0;
+    }
+    static boolean memoryChecksum(byte[] data,byte expected){
+        int sum=u(expected);for(byte x:data)sum+=u(x);return (sum&255)==0;
     }
     static byte[] recall(int slot){if(slot<1||slot>10)throw new IllegalArgumentException();return frame(1,slot-1,3);}
     static byte[] recallHandshake(){return frame(0x3f,0,3);}

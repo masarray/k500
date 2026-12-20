@@ -8,14 +8,14 @@ import java.util.function.Consumer;
 
 /** One asynchronous owner of protocol request/response and immutable epoch boundaries. */
 final class Session implements BleTransport.Listener {
-    interface Ui { void changed();void choose(List<BleTransport.Pair> pairs,Consumer<BleTransport.Pair> c); }
+    interface Ui { void changed(); }
     private final Handler h;private final BleTransport transport;private final Ui ui;
     private final Protocol.Parser parser=new Protocol.Parser();
     private final LinkedHashMap<String,byte[]> pending=new LinkedHashMap<>();
     private final Workspace workspace=new Workspace();
     private byte[] readback;
     private Runnable transaction;
-    private int readPos,epoch,slot=0;private boolean live,busy;private String status="OFFLINE";
+    private int readPos,epoch,slot=0,readRetry;private byte readChecksum;private boolean live,busy;private String status="OFFLINE";
     private Runnable timeout,heartbeat,debounce;private Exchange exchange;
     private BluetoothDevice lastDevice;private boolean reconnectAllowed;private int attempts;
     private static final class Exchange {
@@ -28,7 +28,7 @@ final class Session implements BleTransport.Listener {
     void preview(byte[] file){workspace.preview(file);ui.changed();}
     byte[] exportPreview(){return workspace.exportPreview();}
     boolean hasPreview(){return workspace.hasPreview();}
-    void returnLive(){if(live&&!workspace.synced()) scheduleTransaction(this::startReadback);}
+    void returnLive(){if(live&&!workspace.synced()) scheduleTransaction(()->syncIdentity(0));}
     boolean busy(){return busy||transaction!=null;}
     BluetoothDevice connectedDevice(){return live?lastDevice:null;}
     String status(){return status;}
@@ -44,14 +44,13 @@ final class Session implements BleTransport.Listener {
         timeout=null;heartbeat=null;debounce=null;
     }
     @Override public void status(String s){status=s;ui.changed();}
-    @Override public void choose(List<BleTransport.Pair> p,Consumer<BleTransport.Pair> c){ui.choose(p,c);}
     @Override public void ready(){
         status="Checking K500";ui.changed();
-        request(Protocol.heartbeat(),0xe3,reply->request(Protocol.handshake(),0xc0,r->{if(r.data.length==0){failed("Missing handshake identity");return;}slot=Protocol.clamp(Protocol.u(r.data[0])+1,1,10);startReadback();}));
+        request(Protocol.heartbeat(),0xe3,reply->{if(reply.data.length<2||Protocol.u(reply.data[1])!=5){failed("Unsupported K500 version");return;}syncIdentity(0);});
     }
     @Override public void failed(String msg){
-        boolean wasLive=live;clearSession();transport.close();status=msg;ui.changed();
-        if(wasLive&&reconnectAllowed&&lastDevice!=null&&attempts<2){int token=epoch;long delay=1000L<<attempts++;h.postDelayed(()->{if(token==epoch&&reconnectAllowed)startConnect();},delay);}
+        boolean mayRetry=live||busy;clearSession();transport.close();status=msg;ui.changed();
+        if(mayRetry&&reconnectAllowed&&lastDevice!=null&&attempts<2&&!msg.startsWith("Unsupported")&&!msg.startsWith("No K500 control channel")){int token=epoch;long delay=1000L<<attempts++;busy=true;status="Retrying K500 · "+msg;ui.changed();h.postDelayed(()->{if(token==epoch&&reconnectAllowed)startConnect();},delay);}
     }
     private void request(byte[] bytes,int expected,Consumer<Protocol.Reply> done){
         if(exchange!=null){failed("Internal request overlap");return;}
@@ -70,13 +69,30 @@ final class Session implements BleTransport.Listener {
             }
         }
     }
+    private void syncIdentity(int requiredSlot){
+        status="Identifying K500";ui.changed();
+        request(Protocol.handshake(),0xc0,r->{
+            if(!Protocol.bleIdentity(r.data)){failed("Unsupported K500 identity");return;}
+            slot=Protocol.u(r.data[0])+1;
+            if(requiredSlot!=0&&slot!=requiredSlot){failed("Recall confirmation mismatch");return;}
+            readRetry=0;readChecksum=r.data[19];startReadback();
+        });
+    }
     private void startReadback(){
         workspace.detach();live=false;busy=true;readback=new byte[Protocol.MEMORY];readPos=0;readNext();
     }
     private void readNext(){
-        if(readPos==Protocol.MEMORY){workspace.adopt(readback);readback=null;busy=false;live=true;attempts=0;status="CONNECTED";ui.changed();armHeartbeat();return;}
-        int n=Math.min(Protocol.BLOCK,Protocol.MEMORY-readPos);status="Reading K500 · "+readPos+"/"+Protocol.MEMORY;ui.changed();
-        request(Protocol.read(readPos,n),0xbf,r->{
+        if(readPos==Protocol.MEMORY){
+            if(!Protocol.memoryChecksum(readback,readChecksum)){
+                if(readRetry++==0){request(Protocol.handshake(),0xc0,r->{
+                    if(!Protocol.bleIdentity(r.data)||Protocol.u(r.data[0])+1!=slot){failed("K500 settings changed during sync");return;}
+                    readChecksum=r.data[19];startReadback();
+                });return;}
+                failed("K500 settings checksum mismatch");return;
+            }
+            workspace.adopt(readback);readback=null;busy=false;live=true;attempts=0;status="CONNECTED";ui.changed();armHeartbeat();return;}
+        int n=Math.min(Protocol.BLE_BLOCK,Protocol.MEMORY-readPos);status="Reading K500 · "+readPos+"/"+Protocol.MEMORY;ui.changed();
+        request(Protocol.bleRead(readPos,n),0xbf,r->{
             if(r.data.length<n){failed("Incomplete K500 memory");return;}
             System.arraycopy(r.data,0,readback,readPos,n);readPos+=n;int e=epoch;h.postDelayed(()->{if(epoch==e)readNext();},20);
         });
@@ -124,7 +140,7 @@ final class Session implements BleTransport.Listener {
         return scheduleTransaction(()->recallInternal(n));
     }
     private void recallInternal(int n){
-        request(Protocol.recall(n),-1,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)request(Protocol.recallHandshake(),0xc0,x->{if(x.data.length==0||Protocol.u(x.data[0])+1!=n){failed("Recall confirmation mismatch");return;}slot=n;startReadback();});},650);});
+        request(Protocol.bleRecall(n),0xfe,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)syncIdentity(n);},250);});
     }
     boolean upload(int n,byte[] file){
         final byte[] image;

@@ -100,6 +100,7 @@ final class Scene {
         default int background(Node n){return n.bg;}
         default int border(Node n){return n.border;}
         default boolean glow(Node n){return true;}
+        default float opacity(Node n){return n.alpha;}
     }
     private float textAspect=1,shapeX=1,shapeY=1;
     private final FaderSkin faders=new FaderSkin();
@@ -147,7 +148,7 @@ final class Scene {
         }
         if(n.glow!=null&&o.glow(n)){p.setColor(Color.WHITE);p.setShader(null);cv.drawBitmap(n.glow,-10,-10,p);}
         if(n.clip){if(n.r>0){Path path=new Path();path.addRoundRect(rect,n.r,n.r,Path.Direction.CW);cv.clipPath(path);}else cv.clipRect(rect);}
-        if(n.alpha<1){cv.saveLayerAlpha(rect,(int)(n.alpha*255));}
+        float opacity=o.opacity(n);if(opacity<1){cv.saveLayerAlpha(rect,(int)(opacity*255));}
         int background=o.background(n);p.setShader(null);p.setColor(background);
         if(background!=0){
             if(n.blend&&Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.COLOR);

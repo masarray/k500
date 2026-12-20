@@ -14,6 +14,23 @@ public final class ProtocolTest {
         expect(heartbeat(),"AA 01 1C E3");expect(handshake(),"AA 01 3F C0");
         expect(read(0,58),"AA 06 40 00 00 3A 00 63 1D");
         expect(read(928,11),"AA 06 40 A0 03 0B 00 63 A9");
+        expect(bleRead(0,52),"AA 05 40 00 00 34 00 87");
+        expect(bleRead(936,3),"AA 05 40 A8 03 03 00 0D");
+        expect(bleRecall(1),"AA 02 01 00 FD");
+        expect(blePacket(heartbeat(),0,65),"AA 01 1C E3 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
+        expect(blePacket(handshake(),0,20),"AA 01 3F C0 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
+        check(blePacket(frame(new byte[25]),0,65).length==40,"native forty byte packet");
+        for(int mtu:new int[]{20,39,40,65,514}){
+            byte[] packet=frame(new byte[69]);int off=0;
+            while(off<packet.length){int n=bleChunkLength(packet.length-off,mtu);byte[] wire=blePacket(packet,off,mtu);
+                check((wire.length==20||wire.length==40)&&wire.length<=mtu,"BLE fixed packet size");
+                check(Arrays.equals(Arrays.copyOf(wire,n),Arrays.copyOfRange(packet,off,off+n)),"BLE chunk keeps every native byte");
+                for(int t=n;t<wire.length;t++)check(wire[t]==0,"BLE trailing pad");off+=n;}
+        }
+        byte[] identity=hex("00 17 01 02 05 00 5A 80 01 00 F5 01 00 00 00 08 0D AB 03 CE 00 00");
+        check(bleIdentity(identity),"donor K500 identity");identity[4]=6;check(!bleIdentity(identity),"foreign product");
+        byte[] memory=new byte[MEMORY];memory[0]=1;check(memoryChecksum(memory,(byte)-1),"correct donor checksum");check(!memoryChecksum(memory,(byte)1),"bad checksum");
+        check(namedK500("KTV_BLE_0123")&&namedK500("K500")&&!namedK500("KTV_BT_0123")&&!namedK500("Headset"),"one-tap scan names");
         expect(eq(2,2,355,10,0,-111),"AA 09 03 02 02 63 01 0A 80 6F 60 33");
         expect(eq(0,2,355,10,0,-111),"AA 09 03 00 02 63 01 0A 80 6F 00 95");
         expect(eq(8,2,355,10,0,-111),"AA 09 03 08 02 63 01 0A 80 6F 00 8D");

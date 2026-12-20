@@ -90,8 +90,10 @@ final class PanelView extends View implements Scene.Overlay {
             }else {put(screen==5?"198:6513":"200:6148","10 local factory previews");put(screen==5?"198:6554":"200:6189","Tap to preview locally");}
         }
         if(screen==6){
-            put("198:6648",a.session.connected()?"CONNECTED":a.session.busy()?"CONNECTING":"OFFLINE");
-            put("198:6656",a.session.status());
+            put("198:6648",a.scanning?"SEARCHING":a.session.connected()?"CONNECTED":a.session.busy()?"CONNECTING":"OFFLINE");
+            put("198:6651",a.scanning?"SEARCHING":"FIND K500");put("198:6654",a.scanning||a.session.busy()?"CANCEL":"DISCONNECT");
+            put("198:6656",a.scanning?"Finding nearby K500":a.session.status());
+            put("198:6657","Automatic sync");put("198:6658","Device settings load after connection");
             if(m!=null){
                 put("198:6681",online()?"Device settings":"Local settings");
                 put("198:6665",""+read(3));put("198:6668",read(0x8c)==1?"VR OFF":"VR ON");
@@ -110,10 +112,11 @@ final class PanelView extends View implements Scene.Overlay {
         }
     }
     @Override public String text(Scene.Node n){
-        if(n.t.equals("PREVIEW MODE"))return online()?"LIVE":a.session.busy()?"CONNECTING":"PREVIEW MODE";
-        if(n.t.equals("K500 NOT CONNECTED"))return online()?"K500 · BLUETOOTH LE":a.session.busy()?"READING DEVICE":a.session.connected()?"TAP HERE TO SYNC":"LOCAL EDITOR";
+        if(n.t.equals("PREVIEW MODE"))return online()?"LIVE":a.scanning?"SEARCHING":a.session.busy()?"CONNECTING":"PREVIEW MODE";
+        if(n.t.equals("K500 NOT CONNECTED"))return online()?"K500 · BLUETOOTH LE":a.scanning?"FINDING K500":a.session.busy()?"READING DEVICE":a.session.connected()?"TAP HERE TO SYNC":"LOCAL EDITOR";
         return texts.getOrDefault(n.id,n.t);
     }
+    @Override public float opacity(Scene.Node n){if(n.id.equals("198:6652"))return a.scanning||a.session.connected()||a.session.busy()?1:n.alpha;return n.alpha;}
     @Override public int foreground(Scene.Node n){
         if(screen==1&&(n.id.equals("197:6482")||n.id.equals("197:6485")||n.id.equals("197:6488")||n.id.equals("197:6491")))return colors[band];
         return n.fg;

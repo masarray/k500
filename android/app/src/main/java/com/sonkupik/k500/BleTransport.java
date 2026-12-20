@@ -14,18 +14,19 @@ final class BleTransport {
         void ready();
         void bytes(byte[] b);
         void failed(String s);
-        void choose(List<Pair> pairs, java.util.function.Consumer<Pair> choose);
     }
-    static final class Pair {
+    private static final class Pair {
         final BluetoothGattCharacteristic tx,rx;
         Pair(BluetoothGattCharacteristic t,BluetoothGattCharacteristic r){tx=t;rx=r;}
-        @Override public String toString(){return tx.getService().getUuid()+"\nTX "+tx.getUuid()+"\nRX "+rx.getUuid();}
     }
+    static final UUID SERVICE=UUID.fromString("0000ae00-0000-1000-8000-00805f9b34fb");
+    private static final UUID TX=UUID.fromString("0000ae01-0000-1000-8000-00805f9b34fb");
+    private static final UUID RX=UUID.fromString("0000ae02-0000-1000-8000-00805f9b34fb");
     private static final UUID CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     final Context context;final Handler h;final Listener listener;
     private BluetoothGatt gatt;private Pair pair;
     private int payload=20;private byte[] outgoing;private int offset,chunk;private Runnable sent;
-    private Runnable deadline;private int phase; // 1 connecting,2 MTU,3 discovery,4 selection,5 subscribe,6 ready
+    private Runnable deadline;private int phase; // 1 connecting,3 discovery,5 subscribe,2 MTU,6 ready
     BleTransport(Context ctx,Handler handler,Listener l){context=ctx;h=handler;listener=l;}
     boolean isReady(){return gatt!=null&&phase==6;}
     void connect(BluetoothDevice d){
@@ -47,22 +48,21 @@ final class BleTransport {
         catch(RuntimeException e){fail("Service discovery unavailable");}
     }
     private void services(){
-        cancelTimeout();List<Pair> candidates=new ArrayList<>();
-        for(BluetoothGattService s:gatt.getServices()){
-            String uuid=s.getUuid().toString();
-            if(uuid.startsWith("000018")&&uuid.endsWith("-0000-1000-8000-00805f9b34fb"))continue;
-            for(BluetoothGattCharacteristic tx:s.getCharacteristics()){
-                if((tx.getProperties()&(BluetoothGattCharacteristic.PROPERTY_WRITE|BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))==0)continue;
-                for(BluetoothGattCharacteristic rx:s.getCharacteristics()){
-                    if((rx.getProperties()&(BluetoothGattCharacteristic.PROPERTY_NOTIFY|BluetoothGattCharacteristic.PROPERTY_INDICATE))!=0&&rx.getDescriptor(CCCD)!=null)candidates.add(new Pair(tx,rx));
-                }
-            }
+        cancelTimeout();
+        BluetoothGattService s=gatt.getService(SERVICE);
+        BluetoothGattCharacteristic tx=s==null?null:s.getCharacteristic(TX),rx=s==null?null:s.getCharacteristic(RX);
+        if(tx==null||rx==null||(tx.getProperties()&(BluetoothGattCharacteristic.PROPERTY_WRITE|BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))==0
+                ||(rx.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)==0||rx.getDescriptor(CCCD)==null){
+            fail("No K500 control channel on this device");return;
         }
-        if(candidates.isEmpty()){fail("No K500-compatible write/notify GATT service");return;}
-        if(candidates.size()==1){subscribe(candidates.get(0));return;}
-        phase=4;BluetoothGatt owner=gatt;arm(60000,"GATT channel selection timed out");
-        listener.choose(candidates,p->{if(owner==gatt&&phase==4)subscribe(p);});
+        subscribe(new Pair(tx,rx));
     }
+    private void negotiate(){
+        phase=2;listener.status("Negotiating BLE");
+        try{if(gatt.requestMtu(68)){arm(4000,"BLE MTU timeout");return;}}catch(RuntimeException ignored){}
+        finishNegotiation();
+    }
+    private void finishNegotiation(){phase=6;listener.ready();}
     private void subscribe(Pair p){
         cancelTimeout();pair=p;phase=5;listener.status("Enabling notifications");
         try{
@@ -82,8 +82,8 @@ final class BleTransport {
     }
     private void writeNext(){
         if(offset==outgoing.length){cancelTimeout();outgoing=null;Runnable r=sent;sent=null;r.run();return;}
-        chunk=Math.min(payload,outgoing.length-offset);
-        byte[] data=Arrays.copyOfRange(outgoing,offset,offset+chunk);
+        chunk=Protocol.bleChunkLength(outgoing.length-offset,payload);
+        byte[] data=Protocol.blePacket(outgoing,offset,payload);
         int type=(pair.tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
         try{
             boolean accepted;
@@ -96,17 +96,16 @@ final class BleTransport {
         @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state){h.post(()->{
             if(g!=gatt)return;if(status!=BluetoothGatt.GATT_SUCCESS||state==BluetoothProfile.STATE_DISCONNECTED){fail("K500 disconnected ("+status+")");return;}
             if(state==BluetoothProfile.STATE_CONNECTED&&phase==1){
-                cancelTimeout();phase=2;listener.status("Negotiating BLE");
-                try{if(g.requestMtu(247)){arm(5000,"MTU negotiation timeout");}else discover();}catch(RuntimeException e){discover();}
+                cancelTimeout();discover();
             }
         });}
         @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status){h.post(()->{
-            if(g!=gatt||phase!=2)return;cancelTimeout();if(status==BluetoothGatt.GATT_SUCCESS)payload=Math.max(20,Math.min(512,mtu-3));discover();
+            if(g!=gatt||phase!=2)return;cancelTimeout();if(status==BluetoothGatt.GATT_SUCCESS)payload=Math.max(20,mtu-3);finishNegotiation();
         });}
         @Override public void onServicesDiscovered(BluetoothGatt g,int status){h.post(()->{if(g!=gatt||phase!=3)return;if(status==0)services();else fail("Service discovery failed "+status);});}
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){h.post(()->{
             if(g!=gatt||phase!=5||pair==null||d.getCharacteristic()!=pair.rx||!CCCD.equals(d.getUuid()))return;
-            cancelTimeout();if(status!=0){fail("Notification subscription failed "+status);return;}phase=6;listener.ready();
+            cancelTimeout();if(status!=0){fail("Notification subscription failed "+status);return;}negotiate();
         });}
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{
             if(g!=gatt||phase!=6||pair==null||c!=pair.tx||outgoing==null)return;

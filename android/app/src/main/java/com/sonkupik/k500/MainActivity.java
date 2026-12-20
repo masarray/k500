@@ -21,8 +21,10 @@ public final class MainActivity extends Activity implements Session.Ui {
     Session session;PanelView panel;BluetoothLeScanner scanner;boolean scanning;
     final LinkedHashMap<String,BluetoothDevice> devices=new LinkedHashMap<>();
     private String rememberedDevice="";
-    private AlertDialog scanDialog;private ArrayAdapter<String> scanRows;
+    private AlertDialog scanDialog;
     private final ArrayList<String> deviceKeys=new ArrayList<>();
+    private final LinkedHashSet<String> preferredDevices=new LinkedHashSet<>();
+    private final LinkedHashSet<String> profileDevices=new LinkedHashSet<>();
     private static final int PERMISSIONS=31,ENABLE_BT=32,IMPORT_PRESET=33,SAVE_PRESET=34;
     byte[] selected,saveSnapshot;String selectedName="",selectedFile="";String[] official;int localSlot;
     @Override public void onCreate(Bundle b){
@@ -39,45 +41,70 @@ public final class MainActivity extends Activity implements Session.Ui {
         String id=session.connectedDevice().getAddress();
         if(!id.equals(rememberedDevice)){rememberedDevice=id;getPreferences(MODE_PRIVATE).edit().putString("lastK500",id).apply();}
     }}
-    void disconnect(){rememberedDevice="";getPreferences(MODE_PRIVATE).edit().remove("lastK500").apply();session.disconnect();}
+    void disconnect(){stopScan();if(scanDialog!=null)scanDialog.dismiss();rememberedDevice="";getPreferences(MODE_PRIVATE).edit().remove("lastK500").apply();session.disconnect();}
     void restoreConnection(){
         String id=getPreferences(MODE_PRIVATE).getString("lastK500","");
         if(id.isEmpty()||Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return;
         BluetoothAdapter adapter=adapter();try{if(adapter!=null&&adapter.isEnabled())session.connect(adapter.getRemoteDevice(id));}catch(RuntimeException ignored){}
     }
     void message(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    @Override public void choose(List<BleTransport.Pair> pairs,Consumer<BleTransport.Pair> c){
-        String[] rows=new String[pairs.size()];for(int i=0;i<rows.length;i++)rows[i]=pairs.get(i).toString();
-        new AlertDialog.Builder(this).setTitle("Choose K500 BLE data channel").setItems(rows,(d,i)->c.accept(pairs.get(i))).setNegativeButton("Cancel",(d,i)->disconnect()).setOnCancelListener(d->disconnect()).show();
-    }
     private BluetoothAdapter adapter(){BluetoothManager m=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);return m==null?null:m.getAdapter();}
     void find(){
         String[] perms=Build.VERSION.SDK_INT>=31?new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT}:new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
         for(String p:perms)if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(perms,PERMISSIONS);return;}
         BluetoothAdapter a=adapter();if(a==null){message("Bluetooth is unavailable");return;}
         if(!a.isEnabled()){startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE_BT);return;}
+        if(session.busy()&&!session.connected())session.disconnect();
         stopScan();scanner=a.getBluetoothLeScanner();if(scanner==null){message("Bluetooth LE unavailable");return;}
-        devices.clear();deviceKeys.clear();scanRows=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
-        scanDialog=new AlertDialog.Builder(this).setTitle("Find K500 · Bluetooth LE").setAdapter(scanRows,(d,i)->{
-            BluetoothDevice selectedDevice=devices.get(deviceKeys.get(i));stopScan();
-            if(selectedDevice!=null)session.connect(selectedDevice);
-        }).setNegativeButton("Cancel",(d,i)->stopScan()).setOnDismissListener(d->stopScan()).create();
-        scanDialog.show();scanning=true;
+        if(scanDialog!=null)scanDialog.dismiss();
+        devices.clear();deviceKeys.clear();preferredDevices.clear();profileDevices.clear();scanning=true;changed();
         try{scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCallback);}
         catch(RuntimeException e){stopScan();message("BLE scan failed");return;}
-        handler.postDelayed(scanTimeout,12000);
+        handler.postDelayed(scanTimeout,8500);handler.postDelayed(quickScan,2200);
     }
-    private final Runnable scanTimeout=()->{stopScan();if(scanDialog!=null&&scanDialog.isShowing())scanDialog.setTitle(devices.isEmpty()?"No named BLE devices found · try again":"Choose K500 BLE device");};
-    void stopScan(){handler.removeCallbacks(scanTimeout);if(scanning&&scanner!=null)try{scanner.stopScan(scanCallback);}catch(RuntimeException ignored){}scanning=false;}
+    private void connectScanned(String key){
+        BluetoothDevice selected=devices.get(key);stopScan();if(selected!=null)session.connect(selected);
+    }
+    private final Runnable quickScan=()->{
+        if(scanning&&preferredDevices.size()==1)connectScanned(preferredDevices.iterator().next());
+        else if(scanning&&preferredDevices.size()>1)showDevices();
+    };
+    private final Runnable scanTimeout=()->{
+        if(!scanning)return;
+        if(preferredDevices.size()==1){connectScanned(preferredDevices.iterator().next());return;}
+        if(devices.isEmpty()){stopScan();message("No K500 found · turn it on and try again");return;}
+        showDevices();
+    };
+    private void showDevices(){
+        stopScan();
+        if(isFinishing()||isDestroyed())return;
+        ArrayList<String> keys=new ArrayList<>();
+        if(!preferredDevices.isEmpty())keys.addAll(preferredDevices);
+        else if(!profileDevices.isEmpty())keys.addAll(profileDevices);
+        else keys.addAll(deviceKeys);
+        String[] names=new String[keys.size()];
+        for(int i=0;i<keys.size();i++){BluetoothDevice d=devices.get(keys.get(i));String name=null;try{name=d.getName();}catch(RuntimeException ignored){}
+            names[i]=(name==null||name.trim().isEmpty()?"Bluetooth device":name)+" · "+keys.get(i).substring(Math.max(0,keys.get(i).length()-5));}
+        scanDialog=new AlertDialog.Builder(this).setTitle("Select your K500").setItems(names,(d,i)->connectScanned(keys.get(i))).setNegativeButton("Cancel",null).create();
+        scanDialog.show();
+    }
+    void stopScan(){
+        handler.removeCallbacks(scanTimeout);handler.removeCallbacks(quickScan);
+        if(scanning&&scanner!=null)try{scanner.stopScan(scanCallback);}catch(RuntimeException ignored){}
+        boolean wasScanning=scanning;scanning=false;if(wasScanning)changed();
+    }
     private final ScanCallback scanCallback=new ScanCallback(){
         @Override public void onScanResult(int type,ScanResult r){handler.post(()->{
-            if(!scanning)return;BluetoothDevice d=r.getDevice();String name=r.getScanRecord()==null?null:r.getScanRecord().getDeviceName();if(name==null)try{name=d.getName();}catch(RuntimeException ignored){}
-            if(name==null||name.trim().isEmpty())return;String key=d.getAddress();
-            if(devices.containsKey(key)||devices.size()>=80)return;
-            devices.put(key,d);boolean preferred=name.toLowerCase(Locale.ROOT).contains("k500");
-            int pos=preferred?0:deviceKeys.size();deviceKeys.add(pos,key);scanRows.insert(name+"  ·  "+key,pos);
+            if(!scanning)return;BluetoothDevice d=r.getDevice();ScanRecord record=r.getScanRecord();
+            String name=record==null?null:record.getDeviceName();if(name==null)try{name=d.getName();}catch(RuntimeException ignored){}
+            String key=d.getAddress();boolean profile=record!=null&&record.getServiceUuids()!=null&&record.getServiceUuids().contains(new ParcelUuid(BleTransport.SERVICE));
+            if(name==null||name.trim().isEmpty()){if(!profile)return;name="BLE device";}
+            boolean preferred=Protocol.namedK500(name)&&(!name.toUpperCase(Locale.ROOT).contains("KTV_BT")||profile);
+            if(!devices.containsKey(key)){if(devices.size()>=80)return;devices.put(key,d);deviceKeys.add(key);}
+            if(preferred)preferredDevices.add(key);
+            if(profile)profileDevices.add(key);
         });}
-        @Override public void onScanFailed(int error){handler.post(()->{stopScan();message("Scan failed "+error);});}
+        @Override public void onScanFailed(int error){handler.post(()->{if(!scanning)return;stopScan();message("Scan failed "+error);});}
     };
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] r){super.onRequestPermissionsResult(code,p,r);if(code==PERMISSIONS){for(int x:r)if(x!=PackageManager.PERMISSION_GRANTED){message("Bluetooth permission required");return;}find();}}
     void chooseOfficial(int first,int last){
