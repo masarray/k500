@@ -48,6 +48,7 @@ final class Scene {
         final float x,y,w,h,r,ts,alpha;final int fg,bg,border,font,align;final boolean clip,contain,blend;
         final List<Node> children=new ArrayList<>();final List<Layer> layers=new ArrayList<>();
         final Node parent;final RectF rect;final Bitmap glow;
+        Node cap,rail,pocket;int accent=0xff4ba7ff;
         Node(JSONObject j,Node par)throws JSONException{
             parent=par;id=j.optString("id");name=j.optString("name");c=j.optString("c");tag=j.optString("tag");nav=j.optString("nav");t=j.optString("t");img=j.optString("img");
             x=(float)j.optDouble("x");y=(float)j.optDouble("y");w=(float)j.optDouble("w");h=(float)j.optDouble("h");r=px(token(c,"rounded"),c.contains("rounded-[inherit]")&&par!=null?par.r:0);
@@ -76,12 +77,14 @@ final class Scene {
             }
             Bitmap baked=null;
             Matcher sh=Pattern.compile("shadow-\\[0px_0px_([0-9.]+)px_0px_(#[0-9a-fA-F]{8})").matcher(c);
-            if(sh.find()&&w>0&&h>0&&w<750&&h<400){float radius=Float.parseFloat(sh.group(1));int sc=color(sh.group(2),0);
+            if(!name.equals("Value track")&&!name.contains("fader cap")&&sh.find()&&w>0&&h>0&&w<750&&h<400){float radius=Float.parseFloat(sh.group(1));int sc=color(sh.group(2),0);
                 baked=Bitmap.createBitmap((int)Math.ceil(w)+20,(int)Math.ceil(h)+20,Bitmap.Config.ARGB_8888);
                 Canvas bc=new Canvas(baked);Paint bp=new Paint(Paint.ANTI_ALIAS_FLAG);bp.setColor(sc);bp.setShadowLayer(radius,0,0,sc);bc.drawRoundRect(10,10,10+w,10+h,r,r,bp);
             }
             glow=baked;
             image(img);JSONArray k=j.optJSONArray("k");if(k!=null)for(int i=0;i<k.length();i++)children.add(new Node(k.getJSONObject(i),this));
+            for(Node child:children){if(child.name.contains("fader pocket"))pocket=child;else if(child.name.equals("Original machined rail")||child.name.equals("Original rail"))rail=child;else if(child.name.contains("fader cap"))cap=child;}
+            if(name.startsWith("MIC strip"))accent=0xff48e79e;else if(name.startsWith("EFFECT strip"))accent=0xffbc76ff;else if(name.startsWith("MAIN strip"))accent=0xffff9b59;else if(name.startsWith("SURROUND strip"))accent=0xff3cdaff;else if(name.startsWith("CENTER strip"))accent=0xffff6596;else if(name.startsWith("SUB strip"))accent=0xfff4d959;
         }
         float ax(){return x+(parent==null?0:parent.ax());}
         float ay(){return y+(parent==null?0:parent.ay());}
@@ -96,6 +99,7 @@ final class Scene {
         default int foreground(Node n){return n.fg;}
     }
     private float textAspect=1,shapeX=1,shapeY=1;
+    private final FaderSkin faders=new FaderSkin();
     Typeface editorTypeface(){return fonts[1];}
     void renderBackground(Canvas cv,Node root,Overlay o,Viewport v){
         int save=cv.save();cv.scale(v.sx,v.height/H);renderNode(cv,root,o,false);cv.restoreToCount(save);
@@ -109,6 +113,20 @@ final class Scene {
         if(o.hide(n))return;
         int save=cv.save();cv.translate(n.x+o.dx(n),n.y+o.dy(n));
         float width=o.width(n);
+        Node owner=n.parent;
+        if(owner!=null&&owner.cap!=null&&owner.rail!=null&&owner.pocket!=null){
+            Node rail=owner.rail,cap=owner.cap,pocket=owner.pocket;
+            if(n==pocket){
+                float top=rail.y-pocket.y-cap.h*shapeY/2;
+                float bot=rail.y-pocket.y+rail.h+cap.h*shapeY/2;
+                faders.pocket(cv,pocket.w,top,bot,shapeX,shapeY);
+                cv.restoreToCount(save);return;
+            }
+            if(n==rail){
+                faders.slot(cv,n.w,n.h,cap.y+o.dy(cap)+cap.h/2-rail.y,owner.accent,shapeX);
+                cv.restoreToCount(save);return;
+            }
+        }
         // Entire mechanical assembly shares one uniform physical transform.
         // Do not independently shrink the image while stretching its glow/tint/label.
         boolean atomic=shapeX!=1||shapeY!=1;
@@ -116,13 +134,21 @@ final class Scene {
         float oldX=shapeX,oldY=shapeY,oldText=textAspect;
         if(atomic){cv.scale(shapeX,shapeY,width/2,n.h/2);shapeX=shapeY=textAspect=1;}
         RectF rect=width==n.w?n.rect:new RectF(0,0,width,n.h);
+        if(n.name.equals("Value track")&&width<=0){cv.restoreToCount(save);shapeX=oldX;shapeY=oldY;textAspect=oldText;return;}
+        if(owner!=null&&n==owner.cap&&owner.rail!=null&&owner.pocket!=null){
+            Node rail=owner.rail,pocket=owner.pocket;
+            float capCenter=n.y+o.dy(n)+n.h/2;
+            float halfWell=pocket.w/2;
+            float top=(rail.y-capCenter)/oldY,bot=(rail.y+rail.h-capCenter)/oldY;
+            faders.capShadow(cv,n.w,n.h,n.w/2-halfWell,n.h/2+top-n.h/2,n.w/2+halfWell,n.h/2+bot+n.h/2);
+        }
         if(n.glow!=null){p.setColor(Color.WHITE);p.setShader(null);cv.drawBitmap(n.glow,-10,-10,p);}
         if(n.clip){if(n.r>0){Path path=new Path();path.addRoundRect(rect,n.r,n.r,Path.Direction.CW);cv.clipPath(path);}else cv.clipRect(rect);}
         if(n.alpha<1){cv.saveLayerAlpha(rect,(int)(n.alpha*255));}
         p.setShader(null);p.setColor(n.bg);
         if(n.bg!=0){
             if(n.blend&&Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.COLOR);
-            drawRect(cv,rect,n.r,p);
+            drawRect(cv,rect,n.name.equals("Value track")?Math.min(n.r,width/2):n.r,p);
             if(n.blend&&Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.SRC_OVER);
         }
         for(Layer l:n.layers){

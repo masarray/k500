@@ -3,6 +3,7 @@ package com.sonkupik.k500;
 /** Shared graphical coordinate and response contracts. All functions are pure. */
 final class GraphMath {
     static float clamp(float x,float lo,float hi){return Math.max(lo,Math.min(hi,x));}
+    static float slotStart(float thumb,float top,float bottom){return clamp(thumb,top,bottom);}
     static float frequencyPosition(int hz){return (float)(Math.log(Math.max(20,hz)/20.0)/Math.log(1000));}
     static int frequency(float position){return (int)Math.round(20*Math.pow(1000,clamp(position,0,1)));}
     static float faderY(int strip,double value){

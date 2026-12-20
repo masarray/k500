@@ -32,6 +32,17 @@ public final class ProtocolTest {
             check(Math.abs(v.inverseX(size[0])-932)<.001,"viewport covers full width");
             for(int y=0;y<=430;y++)check(Math.abs(v.inverseY(v.y(y))-y)<.001,"viewport touch inverse "+y);
             check(v.body>0&&v.rail>0,"positive viewport segments");
+            for(int strip=0;strip<7;strip++){
+                double lo=strip<3?0:-37.5,hi=strip<3?84:24;
+                float start=v.y(131),end=v.y(331),half=27*v.unit;
+                for(double value=lo;value<=hi;value+=.5){
+                    float thumb=v.y(GraphMath.faderY(strip,value));
+                    float fill=GraphMath.slotStart(thumb,start,end);
+                    check(fill>=thumb-.001&&fill<=end+.001,"light only below cap");
+                    check(thumb-half>=start-half-.001&&thumb+half<=end+half+.001,"pocket contains cap at every value");
+                }
+                check(GraphMath.slotStart(end,start,end)==end,"minimum no fill");
+            }
         }
         for(int i=0;i<7;i++){double lo=i<3?0:-37.5,hi=i<3?84:24;check(Math.abs(GraphMath.faderY(i,lo)-331)<.01,"full lower travel");check(Math.abs(GraphMath.faderY(i,hi)-131)<.01,"full upper travel");
             for(double val=lo;val<=hi;val+=.5)check(Math.abs(GraphMath.faderValue(i,GraphMath.faderY(i,val))-val)<.001,"fader inverse");}
