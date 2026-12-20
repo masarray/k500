@@ -27,6 +27,7 @@ final class Session implements BleTransport.Listener {
     boolean connected(){return live;}
     void preview(byte[] file){workspace.preview(file);ui.changed();}
     byte[] exportPreview(){return workspace.exportPreview();}
+    boolean hasPreview(){return workspace.hasPreview();}
     void returnLive(){if(live&&!workspace.synced()) scheduleTransaction(this::startReadback);}
     boolean busy(){return busy||transaction!=null;}
     BluetoothDevice connectedDevice(){return live?lastDevice:null;}

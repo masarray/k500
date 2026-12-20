@@ -19,7 +19,7 @@ final class PanelView extends View implements Scene.Overlay {
     final String[] mixValues={"197:6148","197:6181","197:6214","197:6244","197:6275","197:6306","197:6337"};
     final String[] mixCaps={"197:6174","197:6207","197:6237","197:6268","197:6299","197:6330","197:6361"};
     int drag=-1,gestureGeneration=-1;float downX,downY,pinch0;int q0;
-    final byte[][] compare=new byte[9][];boolean lastOnline;
+    final byte[][] compare=new byte[9][];boolean lastOnline;int lastEditorGeneration=-1;
     boolean eqGesture=false;float lastX,lastY,xoDragOffset;boolean xoMoved;
     PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
     boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen!=0){page(0);return true;}return false;}
@@ -39,7 +39,7 @@ final class PanelView extends View implements Scene.Overlay {
     }
     private void bindings(){
         texts.clear();dys.clear();dxs.clear();widths.clear();hidden.clear();
-        boolean now=online();if(now!=lastOnline){Arrays.fill(compare,null);lastOnline=now;drag=-1;eqGesture=false;}
+        boolean now=online();int generation=a.session.editorGeneration();if(now!=lastOnline||generation!=lastEditorGeneration){Arrays.fill(compare,null);lastOnline=now;lastEditorGeneration=generation;drag=-1;eqGesture=false;}
         m=a.session.state();
         if(screen==0&&m!=null){for(int i=0;i<7;i++){
             double v=State.volume(m,i);put(mixValues[i],i<3?Integer.toString((int)v):db(v));Scene.Node cap=root.byId(mixCaps[i]);
@@ -82,7 +82,10 @@ final class PanelView extends View implements Scene.Overlay {
             slider("198:6450","198:6452","198:6453",logNorm(f16(lp)),298,hz(f16(lp)));
         }
         if(screen==5||screen==8){
-            if(a.selected!=null)put(screen==5?"198:6603":"200:6238","Selected · "+a.selectedName);
+            if(a.session.hasPreview()&&a.selected!=null&&m!=null){
+                put(screen==5?"198:6603":"200:6238",a.selectedName+"  |  MUSIC "+(int)State.volume(m,0)+"  ·  MIC "+(int)State.volume(m,1)+"  ·  FX "+(int)State.volume(m,2)+"  ·  MAIN "+db(State.volume(m,3)));
+            }else if(online())put(screen==5?"198:6603":"200:6238","Live K500 settings · choose a preset to preview");
+            put(screen==5?"198:6606":"200:6241","OPEN MIX");
             if(a.session.connected()){
                 put(screen==5?"198:6513":"200:6148","10 hardware slots");
                 put(screen==5?"198:6554":"200:6189","Tap a slot to recall");
@@ -117,6 +120,15 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==1&&(n.id.equals("197:6482")||n.id.equals("197:6485")||n.id.equals("197:6488")||n.id.equals("197:6491")))return colors[band];
         return n.fg;
     }
+    private boolean presetRow(Scene.Node n){return screen==8&&n.name.endsWith(".k500");}
+    private boolean activePreset(Scene.Node n){return a.session.hasPreview()&&n.name.equals(a.selectedFile);}
+    @Override public int background(Scene.Node n){
+        if(presetRow(n))return activePreset(n)?0xff1f3837:0xff10191d;
+        if(n.name.equals("Identity")&&n.parent!=null&&presetRow(n.parent))return activePreset(n.parent)?0xff65d6d1:0xff304347;
+        return n.bg;
+    }
+    @Override public int border(Scene.Node n){return presetRow(n)?activePreset(n)?0xff4de9d7:0xff354448:n.border;}
+    @Override public boolean glow(Scene.Node n){return !presetRow(n);}
     @Override public boolean hide(Scene.Node n){return hidden.contains(n.id);}
     @Override public float dy(Scene.Node n){return dys.getOrDefault(n.id,0f);}
     @Override public float dx(Scene.Node n){return dxs.getOrDefault(n.id,0f);}
@@ -136,7 +148,7 @@ final class PanelView extends View implements Scene.Overlay {
         if(m!=null&&screen==7)for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
         if(m!=null&&screen==2){drawMicPreviews(canvas);drawHardwareKey(canvas,19,167,110,46,"MIC A",mic==0,0xff48e79e);drawHardwareKey(canvas,134,167,110,46,"MIC B",mic==1,0xff48e79e);}
         if(m!=null&&screen==4)for(int i=0;i<4;i++)drawHardwareKey(canvas,176,109+i*72,64,40,"EDIT",zone==i,0xffff9253);
-        if((screen==5||screen==8)&&a.session.slot()>0){int i=a.session.slot()-1;float x=18+(i%2)*140,y=109+(i/2)*51;p.setColor(0xff4ed5c7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);canvas.drawRoundRect(x+1,y+1,x+136,y+46,4,4,p);p.setStyle(Paint.Style.FILL);}
+        if((screen==5||screen==8)&&(a.session.connected()?a.session.slot():a.session.hasPreview()?a.localSlot:0)>0){int i=(a.session.connected()?a.session.slot():a.localSlot)-1;float x=18+(i%2)*140,y=109+(i/2)*51;p.setColor(0xff4ed5c7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);canvas.drawRoundRect(x+1,y+1,x+136,y+46,4,4,p);p.setStyle(Paint.Style.FILL);}
         if(screen==3&&m!=null)drawFx(canvas);
         canvas.restoreToCount(save);
     }
@@ -370,7 +382,10 @@ final class PanelView extends View implements Scene.Overlay {
             if(x<307&&y>=109&&y<361){int slot=1+2*(int)((y-109)/51)+(x>=158?1:0);if(slot<=10)a.recallSlot(slot);return;}
             if(y>=89&&y<132&&x>=325){if(x<439){page(5);return;}if(x<555){a.importFile();return;}if(x<671){a.chooseOfficial(1,51);return;}if(x<787){a.chooseOfficial(11,40);return;}a.importFile();return;}
             if(y>=136&&y<328&&x>=327){if(screen==5){int row=clamp((int)((y-136)/32),0,5);if(row==0){page(8);return;}int[] lo={1,11,21,31,41,42},hi={10,20,30,40,41,51};a.chooseOfficial(lo[row],hi[row]);return;}
-                int idx=2*clamp((int)((y-135)/38),0,4)+(x>=620?1:0);if(idx<a.official.length)a.selectOfficial(a.official[idx]);return;}
+                for(int i=0;i<10&&i<a.official.length;i++){
+                    Scene.Node row=root.byId("200:"+(6248+5*i));
+                    if(row!=null&&inside(x,y,row.ax(),row.ay(),row.ax()+row.w,row.ay()+row.h)){a.selectOfficial(a.official[i]);return;}
+                }return;}
             if(y>=351&&y<=394&&x>=327){if(x<510)a.previewSelected();else if(x<707)a.saveFile();else a.sendFile();return;}
         }
         if(screen==6){

@@ -19,6 +19,7 @@ final class Workspace {
     }
     void detach(){if(synchronizedDevice)generation++;synchronizedDevice=false;}
     boolean synced(){return synchronizedDevice;}
+    boolean hasPreview(){return donor!=null;}
     byte[] state(){return memory;}
     byte[] edit(Function<byte[],byte[]> command) {
         if(memory==null)return null;

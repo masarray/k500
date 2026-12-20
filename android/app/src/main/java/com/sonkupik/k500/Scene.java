@@ -97,6 +97,9 @@ final class Scene {
         float dx(Node n);
         float width(Node n);
         default int foreground(Node n){return n.fg;}
+        default int background(Node n){return n.bg;}
+        default int border(Node n){return n.border;}
+        default boolean glow(Node n){return true;}
     }
     private float textAspect=1,shapeX=1,shapeY=1;
     private final FaderSkin faders=new FaderSkin();
@@ -142,11 +145,11 @@ final class Scene {
             float top=(rail.y-capCenter)/oldY,bot=(rail.y+rail.h-capCenter)/oldY;
             faders.capShadow(cv,n.w,n.h,n.w/2-halfWell,n.h/2+top-n.h/2,n.w/2+halfWell,n.h/2+bot+n.h/2);
         }
-        if(n.glow!=null){p.setColor(Color.WHITE);p.setShader(null);cv.drawBitmap(n.glow,-10,-10,p);}
+        if(n.glow!=null&&o.glow(n)){p.setColor(Color.WHITE);p.setShader(null);cv.drawBitmap(n.glow,-10,-10,p);}
         if(n.clip){if(n.r>0){Path path=new Path();path.addRoundRect(rect,n.r,n.r,Path.Direction.CW);cv.clipPath(path);}else cv.clipRect(rect);}
         if(n.alpha<1){cv.saveLayerAlpha(rect,(int)(n.alpha*255));}
-        p.setShader(null);p.setColor(n.bg);
-        if(n.bg!=0){
+        int background=o.background(n);p.setShader(null);p.setColor(background);
+        if(background!=0){
             if(n.blend&&Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.COLOR);
             drawRect(cv,rect,n.name.equals("Value track")?Math.min(n.r,width/2):n.r,p);
             if(n.blend&&Build.VERSION.SDK_INT>=29)p.setBlendMode(BlendMode.SRC_OVER);
@@ -163,7 +166,7 @@ final class Scene {
             if(n.h<=65&&width<=220)cv.scale(shapeX,shapeY,width/2,n.h/2);
             cv.drawBitmap(b,null,dest,p);cv.restoreToCount(assetSave);
         }
-        if(n.border!=0){p.setColor(n.border);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);drawRect(cv,rect,n.r,p);p.setStyle(Paint.Style.FILL);}
+        int border=o.border(n);if(border!=0){p.setColor(border);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);drawRect(cv,rect,n.r,p);p.setStyle(Paint.Style.FILL);}
         String t=o.text(n);if(t.equals("Drag to tunePinch to adjust width"))t="Drag to tune\nPinch to adjust width";
         if(t!=null&&!t.isEmpty()){
             p.setColor(o.foreground(n));p.setTypeface(fonts[n.font]);p.setTextSize(n.ts);p.setTextAlign(n.align==1?Paint.Align.CENTER:n.align==2?Paint.Align.RIGHT:Paint.Align.LEFT);
