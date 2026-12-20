@@ -30,7 +30,7 @@ public final class MainActivity extends Activity implements Session.Ui {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();rememberedDevice=getPreferences(MODE_PRIVATE).getString("lastK500","");session=new Session(this,handler,this);
-        try{official=getAssets().list("presets");Arrays.sort(official);try(InputStream in=getAssets().open("presets/"+official[0])){select(Scene.read(in),official[0]);}panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
+        try{official=PresetCatalog.ordered(getAssets().list("presets"));try(InputStream in=getAssets().open("presets/"+official[0])){select(Scene.read(in),official[0]);}panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
         catch(Exception e){TextView error=new TextView(this);error.setText("K500 cannot load design assets: "+e.getMessage());setContentView(error);}
     }
     @Override public void onBackPressed(){if(panel!=null&&panel.back())return;super.onBackPressed();}
@@ -107,9 +107,9 @@ public final class MainActivity extends Activity implements Session.Ui {
         @Override public void onScanFailed(int error){handler.post(()->{if(!scanning)return;stopScan();message("Scan failed "+error);});}
     };
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] r){super.onRequestPermissionsResult(code,p,r);if(code==PERMISSIONS){for(int x:r)if(x!=PackageManager.PERMISSION_GRANTED){message("Bluetooth permission required");return;}find();}}
-    void chooseOfficial(int first,int last){
+    void chooseOfficialSource(boolean usb){
         ArrayList<String> rows=new ArrayList<>(),files=new ArrayList<>();
-        for(String f:official){try{int n=Integer.parseInt(f.substring(0,2));if(n>=first&&n<=last){rows.add(f.replace(".k500","").replace('_',' '));files.add(f);}}catch(Exception ignored){}}
+        for(String f:official)if(PresetCatalog.usb(f)==usb){rows.add(PresetCatalog.displayLabel(f));files.add(f);}
         if(rows.isEmpty()){message("No matching presets");return;}
         new AlertDialog.Builder(this).setTitle("Choose preset").setSingleChoiceItems(rows.toArray(new String[0]),files.indexOf(selectedFile),(d,i)->{selectOfficial(files.get(i));d.dismiss();}).show();
     }
@@ -117,7 +117,7 @@ public final class MainActivity extends Activity implements Session.Ui {
     void select(byte[] b,String name){
         try{
             session.preview(b); // same validated native state decoder as every editor
-            selected=b;selectedFile=name;selectedName=name.replace(".k500","").replace('_',' ');localSlot=0;changed();
+            selected=b;selectedFile=name;selectedName=PresetCatalog.displayLabel(name);localSlot=0;changed();
         }catch(IllegalArgumentException e){message(e.getMessage());}
     }
     void previewSelected(){if(selected==null){message("Choose a preset first");return;}if(!session.hasPreview())session.preview(selected);panel.page(0);changed();}
@@ -132,7 +132,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         try {saveSnapshot=session.exportPreview();}catch(IllegalArgumentException ex){message(ex.getMessage());return;}
         if(saveSnapshot==null)saveSnapshot=selected;
         if(saveSnapshot==null){message("Preview a preset first");return;}
-        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/octet-stream");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SonKuPik-"+selectedName+".k500");startActivityForResult(i,SAVE_PRESET);}
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/octet-stream");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SonKuPik-"+selectedFile.replace(".k500","").replace('_',' ')+".k500");startActivityForResult(i,SAVE_PRESET);}
     void sendFile(){
         if(selected==null||!session.connected()){message("Choose a preset and connect to K500 first");return;}
         final byte[] upload;

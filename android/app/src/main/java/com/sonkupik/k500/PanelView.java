@@ -10,7 +10,7 @@ import static com.sonkupik.k500.Protocol.*;
 final class PanelView extends View implements Scene.Overlay {
     final MainActivity a;final Scene scene;Scene.Node root;
     GraphicEditor editor;boolean swallowEditorRelease;int eqBack=0;
-    int screen=0,zone=0,mic=0,eqSection=2,band=1,focus=0;
+    int screen=0,zone=0,mic=0,eqSection=2,band=1,focus=0,presetBank=0;
     Viewport viewport=new Viewport(932,430);byte[] m;
     final Map<String,String> texts=new HashMap<>();final Map<String,Float> dys=new HashMap<>(),dxs=new HashMap<>(),widths=new HashMap<>();
     final Set<String> hidden=new HashSet<>();
@@ -24,7 +24,7 @@ final class PanelView extends View implements Scene.Overlay {
     private final ResponsePaint responsePaint=new ResponsePaint();
     private static final float XL=310,XR=893,XT=165,XB=307;
     PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
-    boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen!=0){page(0);return true;}return false;}
+    boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen==8){page(5);return true;}if(screen!=0){page(0);return true;}return false;}
     void page(int n){editor=null;screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
     private boolean online(){return a.session.live();}
     private void need(){a.message(online()?"Control not available for this K500 state":"Connect to K500 to control hardware");}
@@ -80,6 +80,15 @@ final class PanelView extends View implements Scene.Overlay {
             hidden.add("198:6429"); // Native output workspace owns all right-panel content and hitboxes.
         }
         if(screen==5||screen==8){
+            if(screen==8){
+                put("200:6191",PresetCatalog.TITLES[presetBank]+" · 10 PRESETS");
+                for(int i=0;i<PresetCatalog.BANK_SIZE;i++){
+                    String f=a.official[presetBank*PresetCatalog.BANK_SIZE+i];int id=6248+5*i;
+                    put("200:"+(id+2),PresetCatalog.labelNumber(f));
+                    put("200:"+(id+3),PresetCatalog.name(f));
+                    put("200:"+(id+4),PresetCatalog.usb(f)?"USB":"BT");
+                }
+            }
             if(a.session.hasPreview()&&a.selected!=null&&m!=null){
                 put(screen==5?"198:6603":"200:6238",a.selectedName+"  |  MUSIC "+(int)State.volume(m,0)+"  ·  MIC "+(int)State.volume(m,1)+"  ·  FX "+(int)State.volume(m,2)+"  ·  MAIN "+db(State.volume(m,3)));
             }else if(online())put(screen==5?"198:6603":"200:6238","Live K500 settings · choose a preset to preview");
@@ -122,7 +131,11 @@ final class PanelView extends View implements Scene.Overlay {
         return n.fg;
     }
     private boolean presetRow(Scene.Node n){return screen==8&&n.name.endsWith(".k500");}
-    private boolean activePreset(Scene.Node n){return a.session.hasPreview()&&n.name.equals(a.selectedFile);}
+    private boolean activePreset(Scene.Node n){
+        if(!a.session.hasPreview()||!presetRow(n))return false;
+        int i=(Integer.parseInt(n.id.substring(4))-6248)/5;
+        return a.official[presetBank*PresetCatalog.BANK_SIZE+i].equals(a.selectedFile);
+    }
     @Override public int background(Scene.Node n){
         if(presetRow(n))return activePreset(n)?0xff1f3837:0xff10191d;
         if(n.name.equals("Identity")&&n.parent!=null&&presetRow(n.parent))return activePreset(n.parent)?0xff65d6d1:0xff304347;
@@ -410,12 +423,23 @@ final class PanelView extends View implements Scene.Overlay {
         }
         if(screen==5||screen==8){
             if(x<307&&y>=109&&y<361){int slot=1+2*(int)((y-109)/51)+(x>=158?1:0);if(slot<=10)a.recallSlot(slot);return;}
-            if(y>=89&&y<132&&x>=325){if(x<439){page(5);return;}if(x<555){a.importFile();return;}if(x<671){a.chooseOfficial(1,51);return;}if(x<787){a.chooseOfficial(11,40);return;}a.importFile();return;}
-            if(y>=136&&y<328&&x>=327){if(screen==5){int row=clamp((int)((y-136)/32),0,5);if(row==0){page(8);return;}int[] lo={1,11,21,31,41,42},hi={10,20,30,40,41,51};a.chooseOfficial(lo[row],hi[row]);return;}
-                for(int i=0;i<10&&i<a.official.length;i++){
-                    Scene.Node row=root.byId("200:"+(6248+5*i));
-                    if(row!=null&&inside(x,y,row.ax(),row.ay(),row.ax()+row.w,row.ay()+row.h)){a.selectOfficial(a.official[i]);return;}
-                }return;}
+            if(y>=89&&y<132&&x>=325){if(x<439){page(5);return;}if(x<555){a.importFile();return;}if(x<671){a.chooseOfficialSource(false);return;}if(x<787){a.chooseOfficialSource(true);return;}a.importFile();return;}
+            if(y>=136&&y<328&&x>=327){
+                if(screen==5){
+                    int[] rows={6573,6578,6583,6588,6598};
+                    for(int i=0;i<PresetCatalog.BANKS;i++){
+                        Scene.Node row=root.byId("198:"+rows[i]);
+                        if(row!=null&&inside(x,y,row.ax(),row.ay(),row.ax()+row.w,row.ay()+row.h)){presetBank=i;page(8);return;}
+                    }
+                }else{
+                    for(int i=0;i<PresetCatalog.BANK_SIZE;i++){
+                        Scene.Node row=root.byId("200:"+(6248+5*i));
+                        if(row!=null&&inside(x,y,row.ax(),row.ay(),row.ax()+row.w,row.ay()+row.h)){
+                            a.selectOfficial(a.official[presetBank*PresetCatalog.BANK_SIZE+i]);return;
+                        }
+                    }
+                }return;
+            }
             if(y>=351&&y<=394&&x>=327){if(x<510)a.previewSelected();else if(x<707)a.saveFile();else a.sendFile();return;}
         }
         if(screen==6){

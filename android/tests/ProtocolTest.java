@@ -69,6 +69,18 @@ public final class ProtocolTest {
         check(Math.abs(GraphMath.crossover(7,false,1000,1000)+6.0206)<.001,"LR24 cutoff");
         check(GraphMath.crossover(0,true,1000,20)==0,"bypass flat");
         check(GraphMath.compressor(-30,-20,4)==-30&&GraphMath.compressor(0,-20,4)==-15,"compressor response");
+        if(args.length>0){
+            String[] names;try(java.util.stream.Stream<Path> files=Files.list(Paths.get(args[0]))){names=files.map(p->p.getFileName().toString()).toArray(String[]::new);}
+            String[] mobile=PresetCatalog.ordered(names);
+            check(mobile.length==50,"Android count");
+            for(int i=0;i<mobile.length;i++){
+                String f=mobile[i];check(PresetCatalog.displayNumber(f)==i+1&&PresetCatalog.bank(f)==i/10,"contiguous bank and display index");
+                check(PresetCatalog.canonicalNumber(f)==(i<40?i+1:i+2),"filename canonical identity");
+                check(PresetCatalog.usb(f)==(Files.readAllBytes(Paths.get(args[0],f))[14]==5),"source filter");
+            }
+            check(mobile[40].equals("42_KONSER_NYANYI.k500")&&mobile[49].equals("51_REGGAE_DUB.k500"),"legacy mobile display maps to original file IDs");
+            check(PresetCatalog.displayNumber("41_GOLDEN_D2R.k500")==0&&Arrays.asList(names).contains("41_GOLDEN_D2R.k500"),"only mobile excludes desktop GOLDEN");
+        }
         if(args.length>0){try(java.util.stream.Stream<Path> paths=Files.list(Paths.get(args[0]))){
             for(Path f:(Iterable<Path>)paths.sorted()::iterator)if(f.toString().endsWith(".k500")){
                 byte[] b=Files.readAllBytes(f);byte[] image=State.slot(b);
