@@ -21,6 +21,8 @@ final class PanelView extends View implements Scene.Overlay {
     int drag=-1,gestureGeneration=-1;float downX,downY,pinch0;int q0;
     final byte[][] compare=new byte[9][];boolean lastOnline;int lastEditorGeneration=-1;
     boolean eqGesture=false;float lastX,lastY,xoDragOffset;boolean xoMoved;
+    private final ResponsePaint responsePaint=new ResponsePaint();
+    private static final float XL=310,XR=893,XT=165,XB=307;
     PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
     boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen!=0){page(0);return true;}return false;}
     void page(int n){editor=null;screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
@@ -75,11 +77,7 @@ final class PanelView extends View implements Scene.Overlay {
             put("198:6332",hz(f16(0xc0)));put("198:6335",hz(f16(0xc2)));put("198:6361",hz(f16(0xc4)));put("198:6364",hz(f16(0xc6)));
         }
         if(screen==4&&m!=null){
-            put("198:6430",new String[]{"MAIN · FRONT L/R","SURROUND · REAR L/R","CENTER · VOCAL","SUB · SUBWOOFER"}[zone]);put("198:6434",db(State.volume(m,zone+3)));
-            int delay=new int[]{0xd4,0xd8,0xdc,0xde}[zone];put("198:6437",f16(delay)+" ms");put("198:6440",zone<2?f16(delay+2)+" ms":"—");
-            int hp=xoField(zone+3,true),lp=xoField(zone+3,false);
-            slider("198:6445","198:6447","198:6448",logNorm(f16(hp)),298,hz(f16(hp)));
-            slider("198:6450","198:6452","198:6453",logNorm(f16(lp)),298,hz(f16(lp)));
+            hidden.add("198:6429"); // Native output workspace owns all right-panel content and hitboxes.
         }
         if(screen==5||screen==8){
             if(a.session.hasPreview()&&a.selected!=null&&m!=null){
@@ -147,7 +145,7 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==1&&m!=null){drawEq(canvas);drawEqInspector(canvas);}
         if(m!=null&&screen==7)for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
         if(m!=null&&screen==2){drawMicPreviews(canvas);drawHardwareKey(canvas,19,167,110,46,"MIC A",mic==0,0xff48e79e);drawHardwareKey(canvas,134,167,110,46,"MIC B",mic==1,0xff48e79e);}
-        if(m!=null&&screen==4)for(int i=0;i<4;i++)drawHardwareKey(canvas,176,109+i*72,64,40,"EDIT",zone==i,0xffff9253);
+        if(m!=null&&screen==4){for(int i=0;i<4;i++)drawHardwareKey(canvas,176,109+i*72,64,40,"EDIT",zone==i,0xffff9253);drawOutput(canvas);}
         if((screen==5||screen==8)&&(a.session.connected()?a.session.slot():a.session.hasPreview()?a.localSlot:0)>0){int i=(a.session.connected()?a.session.slot():a.localSlot)-1;float x=18+(i%2)*140,y=109+(i/2)*51;p.setColor(0xff4ed5c7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);canvas.drawRoundRect(x+1,y+1,x+136,y+46,4,4,p);p.setStyle(Paint.Style.FILL);}
         if(screen==3&&m!=null)drawFx(canvas);
         canvas.restoreToCount(save);
@@ -227,35 +225,64 @@ final class PanelView extends View implements Scene.Overlay {
         int count=State.EQ_COUNTS[eqSection];
         p.setStyle(Paint.Style.FILL);p.setColor(0xff0a1115);c.drawRect(42,90,697,321,p);
         for(int hz:new int[]{20,50,100,200,500,1000,2000,5000,10000,20000}){
-            float x=42+655*logNorm(hz);p.setColor(0xff26353b);p.setStrokeWidth(.7f);c.drawLine(x,90,x,321,p);
+            float x=42+655*logNorm(hz);p.setColor(0xff202b33);p.setStrokeWidth(.65f);c.drawLine(x,90,x,321,p);
             drawText(c,hz>=1000?(hz/1000)+"k":""+hz,x,336,9,0xffa8b8bc);
         }
-        for(int db=-24;db<=24;db+=6){float y=205.5f-db*231/48;p.setColor(db==0?0xff465b61:0xff26353b);p.setStrokeWidth(db==0?1.2f:.7f);c.drawLine(42,y,697,y,p);drawText(c,(db>0?"+":"")+db,27,y+3,9,0xffa8b8bc);}
-        // Exact biquad response at 48 kHz for each native PEQ band. Device internal sample rate not yet identified.
-        double[][] coefficients=new double[count][];for(int b=0;b<count;b++)coefficients[b]=biquad(State.hz(m,eqSection,b),State.q(m,eqSection,b)/10.0,State.gain(m,eqSection,b)/10.0,State.type(m,eqSection,b));
-        float[] total=new float[161];int save=c.save();c.clipRect(42,90,697,321);
-        Path path=new Path();for(int b=0;b<count;b++){path.reset();for(int i=0;i<=160;i++){
-            double f=20*Math.pow(1000,i/160.0);float value=(float)response(coefficients[b],f);total[i]+=value;float x=42+655*i/160f,y=205.5f-value*231/48;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);
-        }p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.4f);p.setColor(colors[b]);c.drawPath(path,p);}
-        for(int filter=0;filter<2;filter++){
-            boolean hp=filter==0;int type=eqFilter(hp),cutoff=eqCutoff(hp);
-            if(type<=0||type>7)continue;
-            path.reset();
-            for(int i=0;i<=160;i++){
-                double f=20*Math.pow(1000,i/160.0);
-                float db=(float)GraphMath.crossover(type,hp,cutoff,f);total[i]+=db;
-                float x=42+655*i/160f,y=205.5f-db*231/48;
-                if(i==0)path.moveTo(x,y);else path.lineTo(x,y);
-            }
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.8f);p.setColor(hp?GraphicEditor.HP:GraphicEditor.LP);c.drawPath(path,p);
+        for(int db=-24;db<=24;db+=6){float y=205.5f-db*231/48;p.setColor(db==0?0xff465b61:0xff202b33);p.setStrokeWidth(db==0?1.2f:.7f);c.drawLine(42,y,697,y,p);drawText(c,(db>0?"+":"")+db,27,y+3,9,0xffa8b8bc);}
+        // Responses retain the previous DSP model. Individual areas are fill-only,
+        // selected band is painted last; the sum remains the single dominant stroke.
+        float[] total=responsePaint.total(),work=responsePaint.work();int save=c.save();c.clipRect(42,90,697,321);
+        for(int order=0;order<count;order++){int b=order<count-1?(order<band?order:order+1):band;
+            double[] co=biquad(State.hz(m,eqSection,b),State.q(m,eqSection,b)/10.0,State.gain(m,eqSection,b)/10.0,State.type(m,eqSection,b));
+            for(int i=0;i<work.length;i++){work[i]=(float)response(co,ResponsePaint.frequency(i));total[i]+=work[i];}
+            responsePaint.area(c,work,42,90,697,321,205.5f,231/48f,colors[b],b==band?160:69);
         }
-        path.reset();for(int i=0;i<=160;i++){float x=42+655*i/160f,y=205.5f-total[i]*231/48;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}
-        p.setColor(0xff83f6f4);p.setStrokeWidth(2.5f);c.drawPath(path,p);c.restoreToCount(save);
-        for(int b=0;b<count;b++){float x=eqX(b),y=eqY(b);int hs=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);p.setStyle(Paint.Style.FILL);p.setColor(0xff102126);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(b==band?2.5f:1.5f);p.setColor(colors[b]);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.FILL);p.setTextSize(10);p.setTextAlign(Paint.Align.CENTER);c.drawText(""+(b+1),x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(hs);
+        for(int filter=0;filter<2;filter++){boolean hp=filter==0;int type=eqFilter(hp),cutoff=eqCutoff(hp);
+            if(type<=0||type>7)continue;
+            for(int i=0;i<work.length;i++){work[i]=(float)GraphMath.crossover(type,hp,cutoff,ResponsePaint.frequency(i));total[i]+=work[i];}
+            responsePaint.area(c,work,42,90,697,321,205.5f,231/48f,hp?GraphicEditor.HP:GraphicEditor.LP,60);
+        }
+        responsePaint.glow(c,total,42,697,205.5f,231/48f,0xff9ffaff);c.restoreToCount(save);
+        for(int order=0;order<count;order++){int b=order<count-1?(order<band?order:order+1):band;float x=eqX(b),y=eqY(b);int hs=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);p.setStyle(Paint.Style.FILL);if(b==band){p.setColor((colors[b]&0xffffff)|0x22000000);c.drawCircle(x,y,17,p);}p.setColor(0xff102126);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(b==band?2.5f:1.5f);p.setColor(colors[b]);c.drawCircle(x,y,12,p);p.setStyle(Paint.Style.FILL);p.setTextSize(10);p.setTextAlign(Paint.Align.CENTER);c.drawText(""+(b+1),x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(hs);
             float w=714f/count,left=8+b*w;p.setColor(b==band?0xff22373d:0xff10181b);c.drawRoundRect(left,358,left+w-4,398,4,4,p);
             p.setColor(colors[b]);c.drawRect(left,358,left+w-4,359,p);drawText(c,"B"+(b+1)+" "+hz(State.hz(m,eqSection,b)),left+(w-4)/2,371,10,colors[b]);drawText(c,db(State.gain(m,eqSection,b)/10.0),left+(w-4)/2,389,10,0xffdce4e6);
         }
         drawXoHandle(c,true);drawXoHandle(c,false);
+    }
+    private void outputBox(Canvas c,float l,float t,float r,float b,int color){p.setShader(null);p.setStyle(Paint.Style.FILL);p.setColor(color);c.drawRoundRect(l,t,r,b,4,4,p);}
+    private int zoneColor(){return new int[]{0xffff9253,0xff58dced,0xffee8fb7,0xfff4d959}[zone];}
+    private float outputX(boolean hp){return XL+(XR-XL)*GraphMath.clamp(logNorm(f16(xoField(zone+3,hp))),0,1);}
+    private float outputHandleX(boolean hp){return GraphMath.clamp(outputX(hp),XL+35,XR-35);}
+    private float outputHandleY(boolean hp){return hp?151:151;}
+    private void outputCutoff(Canvas c,boolean hp){
+        int s=zone+3,type=read(xoType(s,hp)),color=hp?GraphicEditor.HP:GraphicEditor.LP;
+        if(type<=0||type>7)color=0xff7e9095;
+        float anchor=outputX(hp),x=outputHandleX(hp),y=outputHandleY(hp);
+        // With nearly coincident cutoffs, park each label in a separate lane.
+        if(Math.abs(outputHandleX(true)-outputHandleX(false))<72)y=hp?143:158;
+        p.setColor((color&0xffffff)|0x75000000);p.setStrokeWidth(.8f);c.drawLine(anchor,XT,anchor,XB,p);
+        int saved=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);
+        outputBox(c,x-34,y-8,x+34,y+8,0xff142228);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);p.setColor(color);c.drawRoundRect(x-34,y-8,x+34,y+8,4,4,p);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(8.8f);
+        c.drawText((hp?"HP ":"LP ")+(type==0?"OFF":type>7?"?":hz(f16(xoField(s,hp)))),x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(saved);
+    }
+    private float outputLabelY(boolean hp){return Math.abs(outputHandleX(true)-outputHandleX(false))<72?(hp?143:158):151;}
+    private void drawOutput(Canvas c){
+        int s=zone+3,accent=zoneColor(),base=new int[]{0xd4,0xd8,0xdc,0xde}[zone];
+        outputBox(c,270,59,924,397,0xff131d21);
+        p.setColor(0xff3c4b50);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.75f);c.drawRoundRect(270,59,924,397,5,5,p);p.setStyle(Paint.Style.FILL);
+        String[] names={"MAIN · FRONT L/R","SURROUND · REAR L/R","CENTER · VOCAL","SUB · SUBWOOFER"};
+        p.setTypeface(scene.editorTypeface());p.setTextAlign(Paint.Align.LEFT);p.setTextSize(14);p.setColor(accent);c.drawText(names[zone],283,83,p);
+        String[] labels={"VOLUME",zone<2?"LEFT DELAY":"DELAY",zone<2?"RIGHT DELAY":"EQUIVALENT PATH"};
+        String[] values={db(State.volume(m,s)),f16(base)+" ms",zone<2?f16(base+2)+" ms":String.format(Locale.US,"%.2f m",GraphMath.delayMetres(f16(base)))};
+        for(int i=0;i<3;i++){float l=282+i*176;outputBox(c,l,94,l+166,132,0xff0d171c);drawText(c,labels[i],l+83,104,9,0xff91a6ac);drawText(c,values[i],l+83,120,14,i==0?accent:i==1?GraphicEditor.HP:GraphicEditor.LP);}
+        drawHardwareKey(c,816,94,96,38,"EQ LINK",false,accent);
+        responsePaint.crossover(c,XL,XT,XR,XB,read(xoType(s,true)),f16(xoField(s,true)),read(xoType(s,false)),f16(xoField(s,false)));
+        for(int f:new int[]{20,50,100,200,500,1000,2000,5000,10000,20000}){float x=XL+(XR-XL)*logNorm(f);p.setColor(0xff26343a);p.setStrokeWidth(.6f);c.drawLine(x,XT,x,XB,p);drawText(c,f>=1000?(f/1000)+"k":""+f,x,XB+12,9,0xff8fa6ae);}
+        for(int d=0;d>=-48;d-=12){float y=XT-d*(XB-XT)/48;p.setColor(d==0?0xff46636d:0xff29363c);p.setStrokeWidth(.7f);c.drawLine(XL,y,XR,y,p);drawText(c,""+d,294,y,9,0xff95aab0);}
+        responsePaint.crossoverLine(c,XL,XT,XR,XB);outputCutoff(c,true);outputCutoff(c,false);
+        drawText(c,"CROSSOVER · Drag HP / LP",596,334,10,0xff95aab0);
+        String[] keys={"EQ","COMP","ROUTING","FILTERS"};
+        for(int i=0;i<4;i++)drawHardwareKey(c,282+i*158,351,148,38,keys[i],false,accent);
     }
     private void drawText(Canvas c,String t,float x,float y,float size,int color){p.setStyle(Paint.Style.FILL);p.setColor(color);p.setTextSize(size);p.setTextAlign(Paint.Align.CENTER);int save=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);c.drawText(t,x,y,p);c.restoreToCount(save);}
     static double[] biquad(double f,double q,double gain,int type){
@@ -281,7 +308,7 @@ final class PanelView extends View implements Scene.Overlay {
         return new GraphicEditor.Param(name,unit,lo,hi,color,log,read,change);
     }
     private void open(String title,int kind,GraphicEditor.Param[] params,GraphicEditor.Param[] filters){
-        editor=new GraphicEditor(title,kind,params,filters,()->{editor=null;invalidate();},scene.editorTypeface());drag=-1;invalidate();
+        editor=new GraphicEditor(title,kind,params,filters,()->{editor=null;invalidate();},scene.editorTypeface(),kind==GraphicEditor.DELAY?scene.image("dlms-v72-speaker-skeleton.png"):null);drag=-1;invalidate();
     }
     private void crossoverDialog(int s){
         if(s>=7){fxDetails(s==7?0:1);return;}
@@ -373,10 +400,10 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==3&&y>=338&&y<388){if(x<315)fxDetails(0);else if(x<462)eqPage(7);else fxDetails(1);return;}
         if(screen==4){
             if(x<260&&y>=99&&y<385){zone=clamp((int)((y-99)/72),0,3);invalidate();return;}
-            if(y>=259&&y<375&&x>=280){outputDetail(y<318?(x<592?0:1):(x<592?2:3));return;}
-            if(y>=97&&y<166&&x>=282&&x<440){scalar(State.EQ_NAMES[zone+3]+" · LEVEL",param("LEVEL","0.5dB",-75,48,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
-            if(y>=97&&y<166&&x>=450&&x<770){delay(x<610?0:1);return;}
-            if(y>=103&&y<156&&x>=785)a.message("Output EQ link is not a verified K500 command");
+            if(y>=351&&y<=390&&x>=282&&x<=914){outputDetail(clamp((int)((x-282)/158),0,3));return;}
+            if(y>=94&&y<=132&&x>=282&&x<=448){scalar(State.EQ_NAMES[zone+3]+" · LEVEL",param("LEVEL","0.5dB",-75,48,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
+            if(y>=94&&y<=132&&x>=458&&x<800){if(zone<2||x<624)delay(x<624?0:1);return;}
+            if(y>=94&&y<=132&&x>=816)a.message("Output EQ link is not a verified K500 command");
         }
         if(screen==5||screen==8){
             if(x<307&&y>=109&&y<361){int slot=1+2*(int)((y-109)/51)+(x>=158?1:0);if(slot<=10)a.recallSlot(slot);return;}
@@ -412,10 +439,14 @@ final class PanelView extends View implements Scene.Overlay {
                 if(Math.abs(x-xoHandleX(hp))<=29*viewport.unit/viewport.sx&&Math.abs(y-xoHandleY(hp))<=12*viewport.unit/viewport.body){
                     xoDragOffset=x-xoX(hp);xoMoved=false;return hp?54:55;
                 }}
-            int nearest=0;float dist=Float.MAX_VALUE;for(int i=0;i<State.EQ_COUNTS[eqSection];i++){float d=(eqX(i)-x)*(eqX(i)-x)+(eqY(i)-y)*(eqY(i)-y);if(d<dist){dist=d;nearest=i;}}band=nearest;return 50;}
+            int nearest=0;float dist=Float.MAX_VALUE;for(int i=0;i<State.EQ_COUNTS[eqSection];i++){float d=(eqX(i)-x)*(eqX(i)-x)+(eqY(i)-y)*(eqY(i)-y);if(d<dist){dist=d;nearest=i;}}band=nearest;invalidate();return 50;}
         if(screen==2&&x>=20&&x<=246){if(y>=293&&y<=321)return 20;if(y>=340&&y<=367)return 21;}
         if(screen==3&&y>=260&&y<=333){int i=x<462?0:4;float xx=x<462?x:x-462;if(xx>=242)i++;else if(xx<20)return -1;if(y>=300)i+=2;return 30+i;}
-        if(screen==4&&y>=196&&y<=223&&x>=282&&x<=908)return x<600?40:41;
+        if(screen==4&&m!=null&&x>=XL-15&&x<=XR+15&&y>=136&&y<=XB+4){
+            float dh=Math.abs(x-outputHandleX(true))+2*Math.abs(y-outputLabelY(true)),dl=Math.abs(x-outputHandleX(false))+2*Math.abs(y-outputLabelY(false));
+            boolean hp=y<XT?dh<=dl:Math.abs(x-outputX(true))<=Math.abs(x-outputX(false));
+            xoDragOffset=x-outputX(hp);xoMoved=false;return hp?40:41;
+        }
         if(screen==7){if(y>=188&&y<=322&&x>=34&&x<=510){int i=clamp((int)((x-20)/85),0,5);return 60+i;}if(x>=559&&x<=909&&y>=174&&y<=194)return 70;if(x>=559&&x<=909&&y>=219&&y<=242)return 71;}
         return -1;
     }
@@ -428,11 +459,16 @@ final class PanelView extends View implements Scene.Overlay {
         }
         if(drag>=51&&drag<=53&&m!=null){float t=GraphMath.clamp((x-742)/166,0,1);int hz=State.hz(m,eqSection,band),q=State.q(m,eqSection,band),g=State.gain(m,eqSection,band);if(drag==51)hz=fromLog(t);else if(drag==52)g=Math.round(t*480-240);else q=Math.round((float)Math.pow(250,t));eq(band,hz,q,g,end);return;}
         if(drag==50&&m!=null){
+            if(end&&Math.hypot(x-downX,y-downY)<3*viewport.unit/viewport.sx&&!eqGesture)return;
             int f=fromLog((x-42)/655f),g=clamp(Math.round((205.5f-y)/231*480),-240,240);int q=State.q(m,eqSection,band);eq(band,f,q,g,end);return;
         }
         if(drag==20||drag==21){int n=clamp(Math.round((x-20)/224*84),0,84),off=drag==20?0xb:0xa;edit("mic",b->{b[off]=(byte)n;if(off==0xb)b[1]=(byte)Math.min(u(b[1]),n);return State.mic(b);},end);return;}
         if(drag>=30&&drag<38){int i=drag-30;float l=(i>=4?462:0)+(i%2==0?21:242);fxSlider(i,(x-l)/204,end);return;}
-        if(drag==40||drag==41){boolean hp=drag==40;int s=zone+3,f=fromLog((x-(hp?283:608))/298);if(m!=null)crossover(s,hp,f,read(xoType(s,hp)),end);else if(end)need();return;}
+        if(drag==40||drag==41){boolean hp=drag==40;int section=zone+3;
+            if(!xoMoved&&Math.abs(x-downX)<3*viewport.unit/viewport.sx){if(end)crossoverDialog(section);return;}
+            xoMoved=true;int f=fromLog((x-xoDragOffset-XL)/(XR-XL));
+            if(m!=null)crossover(section,hp,f,read(xoType(section,hp)),end);else if(end)need();return;
+        }
         if(drag>=60&&drag<66){int i=Math.min(drag-60,4),v=clamp(Math.round((313-y)/118*24),0,24);edit("music",b->{b[0x16+i]=(byte)v;return State.music(b);},end);return;}
         if(drag==70){int v=clamp(Math.round((x-559)/350*41),0,41);edit("music",b->{b[5]=(byte)v;return State.music(b);},end);}
         if(drag==71){int v=clamp(Math.round((x-559)/350*240),0,240);edit("bass",b->{b[0xdf]=(byte)v;return frame(0x0c,2,0,v&255,v>>8,9);},end);}

@@ -46,6 +46,8 @@ public final class ProtocolTest {
         }
         for(int i=0;i<7;i++){double lo=i<3?0:-37.5,hi=i<3?84:24;check(Math.abs(GraphMath.faderY(i,lo)-331)<.01,"full lower travel");check(Math.abs(GraphMath.faderY(i,hi)-131)<.01,"full upper travel");
             for(double val=lo;val<=hi;val+=.5)check(Math.abs(GraphMath.faderValue(i,GraphMath.faderY(i,val))-val)<.001,"fader inverse");}
+        check(Math.abs(GraphMath.delayMetres(50)-17.15)<.0001,"50 ms equivalent path");
+        check(GraphMath.delayMetres(0)==0,"zero delay path");
         check(Math.abs(GraphMath.crossover(2,true,1000,1000)+3.0103)<.001,"BW12 cutoff");
         check(Math.abs(GraphMath.crossover(7,false,1000,1000)+6.0206)<.001,"LR24 cutoff");
         check(GraphMath.crossover(0,true,1000,20)==0,"bypass flat");

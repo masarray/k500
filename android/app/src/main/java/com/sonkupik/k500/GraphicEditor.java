@@ -21,9 +21,11 @@ final class GraphicEditor {
         String display(){int v=value();if(unit.equals("Hz"))return v>=1000?String.format(Locale.US,"%.2f kHz",v/1000.0):v+" Hz";if(unit.equals("ratio"))return v+":1";if(unit.equals("0.1s"))return String.format(Locale.US,"%.1f s",v/10.0);if(unit.equals("0.5dB"))return String.format(Locale.US,"%.1f dB",v/2.0);return v+(unit.isEmpty()?"":" "+unit);}
     }
     final String title;final int kind;final Param[] params;final Param[] filters;final Runnable back;
-    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final Path path=new Path();private int drag=-1;
-    private float ax=1,ay=1;private final Typeface face;
-    GraphicEditor(String title,int kind,Param[] params,Param[] filters,Runnable back,Typeface face){this.title=title;this.kind=kind;this.params=params;this.filters=filters;this.back=back;this.face=face;}
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);private final Path path=new Path();private int drag=-1;
+    private float ax=1,ay=1;private final Typeface face;private final Bitmap speaker;
+    private final ResponsePaint responsePaint=new ResponsePaint();private static final float DL=140,DR=625;
+    private float delayOffset;private boolean delayMoved;private float delayStart;
+    GraphicEditor(String title,int kind,Param[] params,Param[] filters,Runnable back,Typeface face,Bitmap speaker){this.title=title;this.kind=kind;this.params=params;this.filters=filters;this.back=back;this.face=face;this.speaker=speaker;}
     private void text(Canvas c,String t,float x,float y,float size,int color,Paint.Align align){
         p.setStyle(Paint.Style.FILL);p.setShader(null);p.setColor(color);p.setTypeface(face);p.setTextSize(size);p.setTextAlign(align);
         int s=c.save();c.scale(ax,ay,x,y);c.drawText(t,x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(s);
@@ -38,8 +40,8 @@ final class GraphicEditor {
         text(c,title,91,79,16,0xffedf5f6,Paint.Align.LEFT);
         box(c,L,T,R,B,INK,3);
         if(kind==CROSSOVER||kind==FX_FILTER)cross(c);else if(kind==COMPRESSOR)comp(c);else if(kind==DELAY)delay(c);else bars(c);
-        text(c,kind==CROSSOVER||kind==FX_FILTER?"Drag HP / LP":kind==COMPRESSOR?"Drag threshold or ratio handle":kind==DELAY?"Drag impulse markers":"Drag level controls",357,384,11,0xff91a6ac,Paint.Align.CENTER);
-        for(int i=0;i<params.length;i++)row(c,i);
+        text(c,kind==CROSSOVER||kind==FX_FILTER?"Drag HP / LP":kind==COMPRESSOR?"Drag threshold or ratio handle":kind==DELAY?"Drag a cabinet · equivalent path at 343 m/s":"Drag level controls",357,384,11,0xff91a6ac,Paint.Align.CENTER);
+        for(int i=0;i<params.length;i++){if(kind==DELAY)delayRow(c,i);else row(c,i);}
         if(filters!=null)for(int k=0;k<2;k++)filterButtons(c,k);
     }
     private void grid(Canvas c,int[] f,boolean freq){
@@ -51,15 +53,13 @@ final class GraphicEditor {
     }
     private float crossY(double d){return T+(float)GraphMath.clamp((float)-d/48,0,1)*(B-T);}
     private void cross(Canvas c){
+        int h=params[0].value(),l=params[1].value(),ht=filters==null?2:filters[0].value(),lt=filters==null?2:filters[1].value();
+        responsePaint.crossover(c,L,T,R,B,ht,h,lt,l);
         grid(c,new int[]{20,50,100,200,500,1000,2000,5000,10000,20000},true);
         for(int d=0;d>=-48;d-=12){float y=crossY(d);line(c,L,y,R,y,0xff26363c,.8f);text(c,""+d,L-7,y,9,0xffaabbbc,Paint.Align.RIGHT);}
-        int h=params[0].value(),l=params[1].value(),ht=filters==null?2:filters[0].value(),lt=filters==null?2:filters[1].value();
-        for(int curve=0;curve<3;curve++){
-            path.reset();for(int i=0;i<=180;i++){float x=L+(R-L)*i/180;double f=GraphMath.frequency(i/180f),v=(curve!=1?GraphMath.crossover(ht,true,h,f):0)+(curve!=0?GraphMath.crossover(lt,false,l,f):0);float y=crossY(v);if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(curve==2?2.5f:1.4f);p.setColor(curve==0?HP:curve==1?LP:CYAN);c.drawPath(path,p);
-        }
-        p.setStyle(Paint.Style.FILL);float hx=L+(R-L)*GraphMath.frequencyPosition(h),lx=L+(R-L)*GraphMath.frequencyPosition(l);
-        dot(c,hx,T+42,HP,"HP");dot(c,lx,T+72,LP,"LP");
+        responsePaint.crossoverLine(c,L,T,R,B);
+        float hx=L+(R-L)*GraphMath.clamp(GraphMath.frequencyPosition(h),0,1),lx=L+(R-L)*GraphMath.clamp(GraphMath.frequencyPosition(l),0,1);
+        dot(c,hx,T+42,ht==0?0xff75898e:HP,"HP");dot(c,lx,T+72,lt==0?0xff75898e:LP,"LP");
     }
     private float compX(double v){return L+(float)((v+60)/60)*(R-L);}
     private float compY(double v){return B-(float)((v+60)/60)*(B-T);}
@@ -72,10 +72,37 @@ final class GraphicEditor {
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.8f);p.setColor(AMBER);c.drawPath(path,p);p.setStyle(Paint.Style.FILL);
         dot(c,compX(th),compY(th),AMBER,"TH");dot(c,R-12,compY(GraphMath.compressor(0,th,ra)),CYAN,"R");
     }
+    private float delayY(int i){return T+(B-T-25)*(i+.5f)/params.length;}
+    private float delayX(int i){return DL+(DR-DL)*params[i].fraction();}
+    private void cabinet(Canvas c,float x,float y,float size,int alpha){
+        if(speaker==null){text(c,"SPEAKER",x,y,10,0xff90a6af,Paint.Align.CENTER);return;}
+        float hw=size*.375f*ax,hh=size*.5f*ay;p.setShader(null);p.setColor(Color.WHITE);p.setAlpha(alpha);c.drawBitmap(speaker,null,new RectF(x-hw,y-hh,x+hw,y+hh),p);p.setAlpha(255);
+    }
     private void delay(Canvas c){
-        grid(c,new int[]{0,10,20,30,40,50},false);
-        for(int i=0;i<params.length;i++){float y=T+(B-T)*(i+1)/(params.length+1f),x=L+(R-L)*params[i].fraction();line(c,L,y,R,y,0xff304249,1);line(c,L,y,x,y,params[i].color,2);dot(c,x,y,params[i].color,i==0?"L":"R");}
+        text(c,"REFERENCE",86,T-11,9,0xff8fa7ae,Paint.Align.CENTER);text(c,"0 – 50 ms ALIGNMENT",DR,T-11,9,0xff8fa7ae,Paint.Align.RIGHT);
+        float ruler=B-4;
+        for(int k=0;k<=5;k++){float x=DL+(DR-DL)*k/5f;line(c,x,T,x,ruler,0xff26343b,.8f);text(c,""+(k*10),x,B+13,9,0xff9bb4bd,Paint.Align.CENTER);}
+        for(int i=0;i<params.length;i++){
+            Param v=params[i];float y=delayY(i),x=delayX(i),size=params.length==1?105:78;
+            float track=y+size*.5f*ay+4;
+            line(c,DL,track,DR,track,0xff35484e,1);line(c,DL,track,x,track,v.color,2);
+            line(c,x,track-4,x,track+4,v.color,1.2f);
+            cabinet(c,86,y,size,130);cabinet(c,x,y,size,255);
+            text(c,params.length==1?"OUT":i==0?"L":"R",86,y-size*.5f*ay-9,10,0xffa5b6bd,Paint.Align.CENTER);
+            float call=GraphMath.clamp(x,DL+34,DR-34);
+            box(c,call-37,y-size*.5f*ay-18,call+37,y-size*.5f*ay-3,0xff172a31,3);
+            text(c,v.display(),call,y-size*.5f*ay-10,10,v.color,Paint.Align.CENTER);
+        }
         text(c,"TIME · ms",R,B+25,9,0xffaabbbc,Paint.Align.RIGHT);
+    }
+    private void delayRow(Canvas c,int i){
+        Param v=params[i];float y=78+i*121;
+        box(c,723,y,913,y+104,0xff0d181d,5);text(c,v.name,733,y+13,10,0xffa9babe,Paint.Align.LEFT);
+        text(c,v.display(),818,y+40,22,v.color,Paint.Align.CENTER);
+        text(c,String.format(Locale.US,"%.2f m equivalent",GraphMath.delayMetres(v.value())),818,y+61,11,0xffa5b8c1,Paint.Align.CENTER);
+        box(c,734,y+75,805,y+96,0xff283940,4);box(c,831,y+75,902,y+96,0xff283940,4);
+        text(c,"− 1 ms",769.5f,y+85.5f,11,0xffe2edf0,Paint.Align.CENTER);
+        text(c,"+ 1 ms",866.5f,y+85.5f,11,0xffe2edf0,Paint.Align.CENTER);
     }
     private void bars(Canvas c){
         int n=params.length;float w=(R-L)/n;
@@ -92,6 +119,14 @@ final class GraphicEditor {
     boolean touch(int action,float x,float y){
         if(action==0){
             drag=-1;if(x<87&&y>=59&&y<96){back.run();return true;}
+            if(kind==DELAY){
+                for(int i=0;i<params.length;i++){float yy=78+i*121;Param v=params[i];
+                    if(y>=yy+75&&y<=yy+96&&x>=734&&x<=902&&(x<=805||x>=831)){v.change.set(Math.max(v.lo,Math.min(v.hi,v.value()+(x<=805?-1:1))),true);return true;}}
+                if(x>=DL-36&&x<=DR+36&&y>=T-8&&y<=B){
+                    int i=Math.min(params.length-1,Math.max(0,(int)((y-T)/(B-T-25)*params.length)));
+                    drag=100+i;delayOffset=x-delayX(i);delayStart=x;delayMoved=false;
+                }return true;
+            }
             if(filters!=null&&x>=722&&x<918)for(int k=0;k<2;k++){float top=rowTop(k)+49;if(y>=top&&y<top+58){int i=(int)((y-top)/29)*4+(int)((x-722)/49);if(i>=0&&i<8)filters[k].change.set(i,true);return true;}}
             if(x>=714)for(int i=0;i<params.length;i++){float yy=rowTop(i);if(y>=yy-4&&y<yy+45){drag=i;break;}}
             if(x>=L-15&&x<=R+15&&y>=T-15&&y<=B+15&&drag<0){
@@ -103,6 +138,7 @@ final class GraphicEditor {
         }
         if(action==3){drag=-1;return true;}
         if(drag<0)return true;boolean end=action==1;
+        if(kind==DELAY){if(!delayMoved&&Math.abs(x-delayStart)<2*ax){if(end)drag=-1;return true;}delayMoved=true;Param v=params[drag-100];v.at((x-delayOffset-DL)/(DR-DL),end);if(end)drag=-1;return true;}
         if(drag<100)params[drag].at((x-728)/180,end);
         else {int i=drag-100;Param v=params[i];
             if(kind==CROSSOVER||kind==FX_FILTER)v.change.set(Math.max(v.lo,Math.min(v.hi,GraphMath.frequency((x-L)/(R-L)))),end);

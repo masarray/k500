@@ -30,3 +30,6 @@ The local field signing key is generated into ignored `android/build/`; retain i
 
 ### FIELD 0.3 — direct graphical editors
 DSP parameter editing no longer uses nested native list/value dialogs: crossover frequency and filter type, compressor threshold/ratio plus attack/release, routing level, per-output impulse delay, anti-feedback level, FX frequency/extra parameters and basic scalar levels are native graph/slider workspaces. PEQ inspector is directly draggable. MIC tile previews are computed from the actual workspace (not decorative curves). Graph response is modeled from desktop contracts; it is not measured K500 DSP response. EQ and compressor previews are editable offline via the same source of truth and native command path. On narrow/wide aspect ratios, fader/knob/metal-key artwork and associated tint/glow use uniform physical scaling; only rack layout/graph axes expand. The decorative footer is reduced to a small inset. Android physical rendering and BLE wire verification are still required.
+
+## 0.5 graphical editors
+The delay cabinet is the unchanged owner-owned ArSonMix DLMS asset `assets/lms/dlms-v72-speaker-skeleton.png` (ArSonMix HEAD fd27b7a9955c176a69b7afa63a8e209f19c1e48e). The equivalent path uses 343 m/s; the K500 delay remains 0–50 ms as in the existing editor.
