@@ -12,7 +12,9 @@ final class Session implements BleTransport.Listener {
     private final Handler h;private final BleTransport transport;private final Ui ui;
     private final Protocol.Parser parser=new Protocol.Parser();
     private final LinkedHashMap<String,byte[]> pending=new LinkedHashMap<>();
-    private byte[] hardware,desired,readback;
+    private final Workspace workspace=new Workspace();
+    private byte[] readback;
+    private Runnable transaction;
     private int readPos,epoch,slot=0;private boolean live,busy;private String status="OFFLINE";
     private Runnable timeout,heartbeat,debounce;private Exchange exchange;
     private BluetoothDevice lastDevice;private boolean reconnectAllowed;private int attempts;
@@ -21,17 +23,22 @@ final class Session implements BleTransport.Listener {
         Exchange(int e,Consumer<Protocol.Reply>d){expected=e;done=d;}
     }
     Session(Context ctx,Handler handler,Ui u){h=handler;ui=u;transport=new BleTransport(ctx,h,this);}
-    boolean live(){return live;}
-    boolean busy(){return busy;}
+    boolean live(){return live&&workspace.synced()&&transaction==null;}
+    boolean connected(){return live;}
+    void preview(byte[] file){workspace.preview(file);ui.changed();}
+    byte[] exportPreview(){return workspace.exportPreview();}
+    void returnLive(){if(live&&!workspace.synced()) scheduleTransaction(this::startReadback);}
+    boolean busy(){return busy||transaction!=null;}
     BluetoothDevice connectedDevice(){return live?lastDevice:null;}
     String status(){return status;}
     int slot(){return slot;}
-    byte[] state(){return live?desired:null;}
+    byte[] state(){return workspace.state();}
+    int editorGeneration(){return workspace.generation();}
     void connect(BluetoothDevice d){lastDevice=d;reconnectAllowed=true;attempts=0;startConnect();}
     private void startConnect(){clearSession();busy=true;status="CONNECTING";ui.changed();transport.connect(lastDevice);}
     void disconnect(){reconnectAllowed=false;clearSession();transport.close();status="OFFLINE";ui.changed();}
     private void clearSession(){
-        epoch++;live=false;busy=false;hardware=null;desired=null;readback=null;slot=0;pending.clear();exchange=null;parser.reset();
+        epoch++;live=false;busy=false;workspace.detach();readback=null;transaction=null;slot=0;pending.clear();exchange=null;parser.reset();
         if(timeout!=null)h.removeCallbacks(timeout);if(heartbeat!=null)h.removeCallbacks(heartbeat);if(debounce!=null)h.removeCallbacks(debounce);
         timeout=null;heartbeat=null;debounce=null;
     }
@@ -63,10 +70,10 @@ final class Session implements BleTransport.Listener {
         }
     }
     private void startReadback(){
-        live=false;busy=true;readback=new byte[Protocol.MEMORY];readPos=0;readNext();
+        workspace.detach();live=false;busy=true;readback=new byte[Protocol.MEMORY];readPos=0;readNext();
     }
     private void readNext(){
-        if(readPos==Protocol.MEMORY){hardware=readback;desired=hardware.clone();readback=null;busy=false;live=true;attempts=0;status="CONNECTED";ui.changed();armHeartbeat();return;}
+        if(readPos==Protocol.MEMORY){workspace.adopt(readback);readback=null;busy=false;live=true;attempts=0;status="CONNECTED";ui.changed();armHeartbeat();return;}
         int n=Math.min(Protocol.BLOCK,Protocol.MEMORY-readPos);status="Reading K500 · "+readPos+"/"+Protocol.MEMORY;ui.changed();
         request(Protocol.read(readPos,n),0xbf,r->{
             if(r.data.length<n){failed("Incomplete K500 memory");return;}
@@ -75,16 +82,27 @@ final class Session implements BleTransport.Listener {
     }
     /** Desired memory mutated only on owner looper. Same-key moves replace queued edits. */
     void edit(String key,java.util.function.Function<byte[],byte[]> edit,boolean immediate){
-        if(!live||busy||desired==null)return;
-        if(!pending.containsKey(key)&&pending.size()>=64)return;
-        byte[] next=desired.clone();byte[] f;
-        try{f=edit.apply(next);}catch(IllegalArgumentException ex){return;}
-        if(f==null)return;desired=next;pending.put(key,f);ui.changed();
+        byte[] f;
+        try{f=workspace.edit(edit);}catch(IllegalArgumentException ex){return;}
+        if(f==null)return;
+        // A transport transition never disables local editing. Only a synchronized
+        // workspace may originate a write; offline intent is never replayed.
+        if(!live()||busy){ui.changed();return;}
+        pending.remove(key);pending.put(key,f); // finite semantic key space, latest-value coalescing
+        ui.changed();
         if(immediate){if(debounce!=null)h.removeCallbacks(debounce);debounce=null;drain();}
         else if(debounce==null){debounce=()->{debounce=null;drain();};h.postDelayed(debounce,32);}
     }
     private void drain(){
-        if(!live||busy||exchange!=null||pending.isEmpty())return;
+        if(!live||busy||exchange!=null)return;
+        if(pending.isEmpty()){
+            if(transaction!=null){
+                Runnable op=transaction;transaction=null;workspace.detach();
+                live=false;busy=true;if(heartbeat!=null)h.removeCallbacks(heartbeat);
+                status="WORKING";ui.changed();op.run();
+            }
+            return;
+        }
         Iterator<Map.Entry<String,byte[]>> it=pending.entrySet().iterator();Map.Entry<String,byte[]> e=it.next();byte[] f=e.getValue();it.remove();
         int command=Protocol.u(f[2]);int ack=0xff-command; // native command/ACK family
         request(f,ack,r->{if(live){status="CONNECTED";ui.changed();drain();}});
@@ -97,12 +115,12 @@ final class Session implements BleTransport.Listener {
             else armHeartbeat();
         };h.postDelayed(heartbeat,3200);
     }
-    private boolean beginTransaction(){
-        if(!live||busy||exchange!=null||!pending.isEmpty())return false;
-        live=false;busy=true;if(heartbeat!=null)h.removeCallbacks(heartbeat);status="WORKING";ui.changed();return true;
+    private boolean scheduleTransaction(Runnable op){
+        if(!live||busy||transaction!=null)return false;
+        transaction=op;workspace.detach();ui.changed();drain();return true;
     }
     boolean recall(int n){
-        if(!beginTransaction())return false;recallInternal(n);return true;
+        return scheduleTransaction(()->recallInternal(n));
     }
     private void recallInternal(int n){
         request(Protocol.recall(n),-1,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)request(Protocol.recallHandshake(),0xc0,x->{if(x.data.length==0||Protocol.u(x.data[0])+1!=n){failed("Recall confirmation mismatch");return;}slot=n;startReadback();});},650);});
@@ -110,9 +128,10 @@ final class Session implements BleTransport.Listener {
     boolean upload(int n,byte[] file){
         final byte[] image;
         try{image=State.slot(file);}catch(IllegalArgumentException ex){return false;}
-        if(!beginTransaction())return false;
-        status="Sending slot "+n;ui.changed();
-        request(Protocol.storeBegin(image),-1,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)storeChunk(n,image,0);},80);});return true;
+        return scheduleTransaction(()->{
+            status="Sending slot "+n;ui.changed();
+            request(Protocol.storeBegin(image),-1,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)storeChunk(n,image,0);},80);});
+        });
     }
     private void storeChunk(int n,byte[] image,int off){
         if(off>=image.length){request(Protocol.storeCommit(image,n),0xbc,r->{int e=epoch;h.postDelayed(()->{if(e==epoch)recallInternal(n);},900);});return;}

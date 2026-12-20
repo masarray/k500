@@ -20,14 +20,15 @@ public final class MainActivity extends Activity implements Session.Ui {
     final Handler handler=new Handler(Looper.getMainLooper());
     Session session;PanelView panel;BluetoothLeScanner scanner;boolean scanning;
     final LinkedHashMap<String,BluetoothDevice> devices=new LinkedHashMap<>();
+    private String rememberedDevice="";
     private AlertDialog scanDialog;private ArrayAdapter<String> scanRows;
     private final ArrayList<String> deviceKeys=new ArrayList<>();
     private static final int PERMISSIONS=31,ENABLE_BT=32,IMPORT_PRESET=33,SAVE_PRESET=34;
-    byte[] selected,preview;String selectedName="";String[] official;
+    byte[] selected,saveSnapshot;String selectedName="";String[] official;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        immersive();session=new Session(this,handler,this);
-        try{official=getAssets().list("presets");Arrays.sort(official);panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
+        immersive();rememberedDevice=getPreferences(MODE_PRIVATE).getString("lastK500","");session=new Session(this,handler,this);
+        try{official=getAssets().list("presets");Arrays.sort(official);try(InputStream in=getAssets().open("presets/"+official[0])){session.preview(Scene.read(in));}panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
         catch(Exception e){TextView error=new TextView(this);error.setText("K500 cannot load design assets: "+e.getMessage());setContentView(error);}
     }
     void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894|1024|512);}
@@ -35,9 +36,9 @@ public final class MainActivity extends Activity implements Session.Ui {
     @Override protected void onDestroy(){stopScan();if(session!=null)session.disconnect();super.onDestroy();}
     @Override public void changed(){if(panel!=null)panel.invalidate();if(session!=null&&session.connectedDevice()!=null){
         String id=session.connectedDevice().getAddress();
-        if(!id.equals(getPreferences(MODE_PRIVATE).getString("lastK500","")))getPreferences(MODE_PRIVATE).edit().putString("lastK500",id).apply();
+        if(!id.equals(rememberedDevice)){rememberedDevice=id;getPreferences(MODE_PRIVATE).edit().putString("lastK500",id).apply();}
     }}
-    void disconnect(){getPreferences(MODE_PRIVATE).edit().remove("lastK500").apply();session.disconnect();}
+    void disconnect(){rememberedDevice="";getPreferences(MODE_PRIVATE).edit().remove("lastK500").apply();session.disconnect();}
     void restoreConnection(){
         String id=getPreferences(MODE_PRIVATE).getString("lastK500","");
         if(id.isEmpty()||Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return;
@@ -58,7 +59,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         devices.clear();deviceKeys.clear();scanRows=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
         scanDialog=new AlertDialog.Builder(this).setTitle("Find K500 · Bluetooth LE").setAdapter(scanRows,(d,i)->{
             BluetoothDevice selectedDevice=devices.get(deviceKeys.get(i));stopScan();
-            if(selectedDevice!=null){preview=null;session.connect(selectedDevice);}
+            if(selectedDevice!=null)session.connect(selectedDevice);
         }).setNegativeButton("Cancel",(d,i)->stopScan()).setOnDismissListener(d->stopScan()).create();
         scanDialog.show();scanning=true;
         try{scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCallback);}
@@ -86,11 +87,21 @@ public final class MainActivity extends Activity implements Session.Ui {
     }
     void selectOfficial(String f){try(InputStream in=getAssets().open("presets/"+f)){select(Scene.read(in),f);}catch(IOException e){message("Cannot read preset");}}
     void select(byte[] b,String name){try{State.slot(b);selected=b;selectedName=name.replace(".k500","").replace('_',' ');changed();message("Selected · "+selectedName);}catch(IllegalArgumentException e){message(e.getMessage());}}
-    void previewSelected(){if(selected==null){message("Choose a preset first");return;}if(session.live()){message("Disconnect to inspect offline preview; Send to K500 is separate.");return;}preview=State.preview(selected);panel.page(0);changed();}
+    void previewSelected(){if(selected==null){message("Choose a preset first");return;}session.preview(selected);panel.page(0);changed();}
+    void recallSlot(int n){
+        if(session.connected()){if(!session.recall(n))message("A slot operation is already in progress");return;}
+        // While offline the numbered buttons preview the corresponding factory
+        // catalog preset, never claim to know the physical slot contents.
+        if(n>0&&n<=10&&n<=official.length){selectOfficial(official[n-1]);previewSelected();}
+    }
     void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT_PRESET);}
-    void saveFile(){if(selected==null){message("Choose a preset first");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/octet-stream");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SonKuPik-"+selectedName+".k500");startActivityForResult(i,SAVE_PRESET);}
+    void saveFile(){
+        try {saveSnapshot=session.exportPreview();}catch(IllegalArgumentException ex){message(ex.getMessage());return;}
+        if(saveSnapshot==null)saveSnapshot=selected;
+        if(saveSnapshot==null){message("Preview a preset first");return;}
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/octet-stream");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"SonKuPik-"+selectedName+".k500");startActivityForResult(i,SAVE_PRESET);}
     void sendFile(){
-        if(selected==null||!session.live()){message("Choose a preset and connect to K500 first");return;}
+        if(selected==null||!session.connected()){message("Choose a preset and connect to K500 first");return;}
         String[] slots=new String[10];for(int i=0;i<10;i++)slots[i]="Slot "+(i+1);
         new AlertDialog.Builder(this).setTitle("Send "+selectedName+" to K500").setItems(slots,(d,i)->new AlertDialog.Builder(this).setTitle("Replace slot "+(i+1)+"?").setMessage("This writes the selected preset permanently, then recalls it and reads back the device.").setNegativeButton("Cancel",null).setPositiveButton("Send",(x,y)->{if(!session.upload(i+1,selected))message("Still applying live changes. Try again.");}).show()).show();
     }
@@ -98,7 +109,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         if(req==ENABLE_BT&&result==RESULT_OK){find();return;}
         if(result!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
         if(req==IMPORT_PRESET)try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)return;ByteArrayOutputStream b=new ByteArrayOutputStream(1144);byte[] buf=new byte[1145];int n;while((n=in.read(buf))!=-1){if(b.size()+n>1144)throw new IOException("Invalid preset size");b.write(buf,0,n);}select(b.toByteArray(),"Imported preset");}catch(IOException e){message("Cannot import: "+e.getMessage());}
-        if(req==SAVE_PRESET&&selected!=null)try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out!=null){out.write(selected);message("Preset saved");}}catch(IOException e){message("Cannot save preset");}
+        if(req==SAVE_PRESET&&saveSnapshot!=null)try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out!=null){out.write(saveSnapshot);message("Preset saved");}}catch(IOException e){message("Cannot save preset");}
     }
     void valueDialog(String title,int value,int min,int max,Consumer<Integer> changed){
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setPadding(24,12,24,6);

@@ -26,9 +26,28 @@ public final class ProtocolTest {
         Parser parser=new Parser();byte[] corrupt=response(0xe3,new byte[]{5});corrupt[corrupt.length-1]^=1;
         check(parser.feed(corrupt).isEmpty(),"corrupt ignored");check(parser.feed(r).size()==1,"resync");
         byte[] m=new byte[MEMORY];m[4]=84;m[0xb]=84;m[3]=25;m[9]=7;m[0x16]=9;m[0x17]=9;m[0x18]=9;m[0x19]=8;m[0x1a]=8;m[6]=2;m[5]=21;expect(State.setVolume(m,0,25),"AA 0D 02 19 19 54 02 09 09 09 08 08 07 15 00 22");
+        for(float[] size:new float[][]{{932,430},{1600,900},{2400,1080},{1280,800},{1920,1080},{1024,768}}){
+            Viewport v=new Viewport(size[0],size[1]);
+            check(Math.abs(v.y(430)-size[1])<.001&&v.y(0)==0,"viewport covers full height");
+            check(Math.abs(v.inverseX(size[0])-932)<.001,"viewport covers full width");
+            for(int y=0;y<=430;y++)check(Math.abs(v.inverseY(v.y(y))-y)<.001,"viewport touch inverse "+y);
+            check(v.body>0&&v.rail>0,"positive viewport segments");
+        }
         if(args.length>0){try(java.util.stream.Stream<Path> paths=Files.list(Paths.get(args[0]))){
             for(Path f:(Iterable<Path>)paths.sorted()::iterator)if(f.toString().endsWith(".k500")){
                 byte[] b=Files.readAllBytes(f);byte[] image=State.slot(b);
+                Workspace w=new Workspace();w.preview(b);
+                check(!w.synced()&&Arrays.equals(b,w.exportPreview()),"editable initial preview round trip");
+                w.edit(zm->State.setVolume(zm,2,46));check(State.volume(w.state(),2)==46,"offline fader");
+                w.edit(zm->State.setEq(zm,2,0,750,15,-24));check(State.hz(w.state(),2,0)==750&&State.gain(w.state(),2,0)==-24,"offline EQ");
+                byte[] edited=w.exportPreview();check(Arrays.equals(State.slot(edited),Arrays.copyOf(w.state(),SLOT)),"edited preset round trip");
+                byte[] local=w.state();w.detach();check(w.state()==local&&!w.synced(),"connecting retains editor");
+                w.edit(zm->State.setVolume(zm,2,58));check(State.volume(w.state(),2)==58,"editing during connect");
+                w.adopt(State.preview(b));check(w.synced()&&Arrays.equals(w.state(),State.preview(b)),"device wins, no offline replay");
+                w.edit(zm->State.setVolume(zm,2,60));check(State.volume(w.state(),2)==60,"live edit");
+                w.detach();check(!w.synced()&&State.volume(w.state(),2)==60,"disconnect retains last local state");
+                w.edit(zm->State.setVolume(zm,2,12));check(State.volume(w.state(),2)==12,"editing after disconnect");
+                check(w.exportPreview()==null,"device snapshot cannot masquerade as donor file");
                 System.out.println(f.getFileName()+" "+hex(MessageDigest.getInstance("SHA-256").digest(image)));
                 byte[] copy=b.clone();copy[0]^=1;try{State.slot(copy);throw new AssertionError("corrupt donor accepted");}catch(IllegalArgumentException expected){}
             }

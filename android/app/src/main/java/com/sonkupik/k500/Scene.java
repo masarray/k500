@@ -94,7 +94,16 @@ final class Scene {
         float dx(Node n);
         float width(Node n);
     }
-    void render(Canvas cv,Node n,Overlay o){
+    private float textAspect=1;
+    void renderBackground(Canvas cv,Node root,Overlay o,Viewport v){
+        int save=cv.save();cv.scale(v.sx,v.height/H);renderNode(cv,root,o,false);cv.restoreToCount(save);
+    }
+    void renderZone(Canvas cv,Node root,Overlay o,float from,float to,float aspect){
+        textAspect=aspect;
+        for(Node n:root.children)if(n.y>=from&&n.y<to)renderNode(cv,n,o,true);
+        textAspect=1;
+    }
+    private void renderNode(Canvas cv,Node n,Overlay o,boolean recurse){
         if(o.hide(n))return;
         int save=cv.save();cv.translate(n.x+o.dx(n),n.y+o.dy(n));
         float width=o.width(n);RectF rect=width==n.w?n.rect:new RectF(0,0,width,n.h);
@@ -114,16 +123,20 @@ final class Scene {
         }
         Bitmap b=image(n.img);if(b!=null){p.setColor(Color.WHITE);RectF dest=rect;
             if(n.contain){float scale=Math.min(width/b.getWidth(),n.h/b.getHeight());float bw=b.getWidth()*scale,bh=b.getHeight()*scale;dest=new RectF((width-bw)/2,(n.h-bh)/2,(width+bw)/2,(n.h+bh)/2);}
-            cv.drawBitmap(b,null,dest,p);
+            // Hardware artwork on small controls is not stretched with the mixer rack.
+            int assetSave=cv.save();
+            if(n.h<=65&&width<=220)cv.scale(1,Math.min(textAspect,1),width/2,n.h/2);
+            cv.drawBitmap(b,null,dest,p);cv.restoreToCount(assetSave);
         }
         if(n.border!=0){p.setColor(n.border);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);drawRect(cv,rect,n.r,p);p.setStyle(Paint.Style.FILL);}
         String t=o.text(n);if(t.equals("Drag to tunePinch to adjust width"))t="Drag to tune\nPinch to adjust width";
         if(t!=null&&!t.isEmpty()){
             p.setColor(n.fg);p.setTypeface(fonts[n.font]);p.setTextSize(n.ts);p.setTextAlign(n.align==1?Paint.Align.CENTER:n.align==2?Paint.Align.RIGHT:Paint.Align.LEFT);
-            String[] lines=t.split("\n");float h=p.descent()-p.ascent();float start=(n.h-lines.length*h)/2-p.ascent();float xx=n.align==1?width/2:n.align==2?width:0;
+            String[] lines=t.split("\n");int textSave=cv.save();cv.scale(1,textAspect,width/2,n.h/2);float h=p.descent()-p.ascent();float start=(n.h-lines.length*h)/2-p.ascent();float xx=n.align==1?width/2:n.align==2?width:0;
             for(int i=0;i<lines.length;i++){float measured=p.measureText(lines[i]);if(measured>width&&width>0){p.setTextScaleX(width/measured);}cv.drawText(lines[i],xx,start+i*h,p);p.setTextScaleX(1);}
+            cv.restoreToCount(textSave);
         }
-        for(Node k:n.children)render(cv,k,o);
+        if(recurse)for(Node k:n.children)renderNode(cv,k,o,true);
         cv.restoreToCount(save);
     }
     static void drawRect(Canvas c,RectF r,float radius,Paint p){if(radius>0)c.drawRoundRect(r,radius,radius,p);else c.drawRect(r,p);}

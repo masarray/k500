@@ -84,5 +84,25 @@ final class State {
         System.arraycopy(preset,0x44c,out,0x27c,4);System.arraycopy(preset,0x454,out,0x280,16);
         return out;
     }
+    /** Round-trip native editor fields into the original PC preset template,
+     * retaining unknown metadata, raw equivalent filter types, and checksum. */
+    static byte[] exportPreview(byte[] donor,byte[] memory){
+        byte[] original=slot(donor),out=donor.clone();
+        if(memory.length!=MEMORY)throw new IllegalArgumentException("Invalid memory");
+        System.arraycopy(memory,0,out,8,0x8f);
+        System.arraycopy(memory,0x8f,out,0x98,0x58);
+        for(int i=0;i<count.length;i++)for(int b=0;b<count[i];b++){
+            int src=fileEq[i]+2+b*8,dst=slotEq[i]+b*5;
+            int t=u(memory[dst+3])&0x30;
+            if(t!=(u(original[dst+3])&0x30))put16(out,src,t==16?0x100:t==32?0x200:0);
+            put16(out,src+2,u16(memory,dst));put16(out,src+4,u(memory[dst+2]));
+            put16(out,src+6,((u(memory[dst+3])&128)!=0?-1:1)*u(memory[dst+4]));
+        }
+        System.arraycopy(memory,0x27c,out,0x44c,4);
+        System.arraycopy(memory,0x280,out,0x454,16);
+        int sum=0;for(byte b:out)sum+=u(b);out[0x475]=(byte)(u(out[0x475])-sum);
+        if(!Arrays.equals(slot(out),Arrays.copyOf(memory,SLOT)))throw new IllegalArgumentException("Preview has non-exportable device bytes");
+        return out;
+    }
     static byte[] preview(byte[]p){return Arrays.copyOf(slot(p),MEMORY);}
 }
