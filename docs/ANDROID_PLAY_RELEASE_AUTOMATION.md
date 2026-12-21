@@ -1,6 +1,6 @@
 # SonKuPik K500 — signed AAB via GitHub Actions
 
-Manual release workflow: https://github.com/masarray/k500/actions/workflows/android-play-aab.yml
+Manual release workflow: https://github.com/masarray/k500/actions/workflows/windows-build.yml
 
 The workflow builds Android directly from the live feature branch and produces a **Google Play-signed AAB** for download from GitHub Actions. It **does not upload to Google Play**, publish a release, change Windows desktop code or contact testers.
 
@@ -28,7 +28,7 @@ The signing script rejects any different certificate. SHA256 certificate fingerp
 ## Build a new version
 
 1. Work on branch **feat/android-k500-ble-field**. To upload another version to Google Play, increase BOTH android:versionCode (for example 8 → 9) and android:versionName in android/app/src/main/AndroidManifest.xml. Play will reject a reused versionCode.
-2. Open the workflow URL above, select **Run workflow** on **main**, and leave optional source SHA blank. The run resolves and pins the live Android branch HEAD. Only the repository owner account is permitted to run it.
+2. Open the workflow URL above, select **Run workflow** on **main**, choose **ci_mode = android-play**, and leave expected_sha/base_sha blank. The run resolves and pins the live Android branch HEAD. Only the repository owner account is permitted to run it.
 3. When both jobs are green, open the run's **Artifacts** section and download **k500-play-vX-codeY-signed**. The artifact ZIP contains a signed AAB, SHA256SUMS.txt, and BUILD_INFO.txt.
 4. Upload only the signed AAB to the correct Play Console testing track. There is no automatic Play submission or production promotion.
 
