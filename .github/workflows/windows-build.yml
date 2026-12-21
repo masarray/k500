@@ -366,11 +366,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android API 36 + Build Tools 35
-        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Install required Android SDK packages only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(command -v sdkmanager)"
+          fi
+          # Hosted runner already provides modern command-line tools.
+          # Do not request the removed legacy package named tools.
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36' 'build-tools;35.0.0'
+          test -s "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
 
       - name: Download SHA256-pinned Google bundletool
         shell: bash
