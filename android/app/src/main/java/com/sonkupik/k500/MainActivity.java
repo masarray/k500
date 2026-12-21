@@ -29,12 +29,19 @@ public final class MainActivity extends Activity implements Session.Ui {
     byte[] selected,saveSnapshot;String selectedName="",selectedFile="";String[] official;int localSlot;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(panel==null||!panel.back())finish();});
         immersive();rememberedDevice=getPreferences(MODE_PRIVATE).getString("lastK500","");session=new Session(this,handler,this);
-        try{official=PresetCatalog.ordered(getAssets().list("presets"));try(InputStream in=getAssets().open("presets/"+official[0])){select(Scene.read(in),official[0]);}panel=new PanelView(this,new Scene(this));setContentView(panel);handler.post(this::restoreConnection);}
+        try{official=PresetCatalog.ordered(getAssets().list("presets"));try(InputStream in=getAssets().open("presets/"+official[0])){select(Scene.read(in),official[0]);}panel=new PanelView(this,new Scene(this));FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(0xff101516);frame.addView(panel,new FrameLayout.LayoutParams(-1,-1));frame.setOnApplyWindowInsetsListener((v,insets)->{DisplayCutout c=insets.getDisplayCutout();v.setPadding(c==null?0:c.getSafeInsetLeft(),c==null?0:c.getSafeInsetTop(),c==null?0:c.getSafeInsetRight(),c==null?0:c.getSafeInsetBottom());return insets;});setContentView(frame);handler.post(this::restoreConnection);}
         catch(Exception e){TextView error=new TextView(this);error.setText("K500 cannot load design assets: "+e.getMessage());setContentView(error);}
     }
     @Override public void onBackPressed(){if(panel!=null&&panel.back())return;super.onBackPressed();}
-    void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894|1024|512);}
+    void immersive(){
+        if(Build.VERSION.SDK_INT>=30){
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}
+        }else getWindow().getDecorView().setSystemUiVisibility(5894|1024|512);
+    }
     @Override public void onWindowFocusChanged(boolean has){super.onWindowFocusChanged(has);if(has)immersive();}
     @Override protected void onDestroy(){stopScan();if(session!=null)session.disconnect();super.onDestroy();}
     @Override public void changed(){if(panel!=null)panel.invalidate();if(session!=null&&session.connectedDevice()!=null){
@@ -46,6 +53,12 @@ public final class MainActivity extends Activity implements Session.Ui {
         String id=getPreferences(MODE_PRIVATE).getString("lastK500","");
         if(id.isEmpty()||Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return;
         BluetoothAdapter adapter=adapter();try{if(adapter!=null&&adapter.isEnabled())session.connect(adapter.getRemoteDevice(id));}catch(RuntimeException ignored){}
+    }
+    void privacy(){
+        final String detail;
+        try(InputStream in=getAssets().open("privacy.txt")){detail=new String(Scene.read(in),java.nio.charset.StandardCharsets.UTF_8);}
+        catch(IOException e){message("Privacy information unavailable");return;}
+        new AlertDialog.Builder(this).setTitle("Privacy · SonKuPik K500").setMessage(detail).setPositiveButton("Close",null).setNeutralButton("Support",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/masarray/k500/issues")));}catch(ActivityNotFoundException ignored){}}).show();
     }
     void message(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private BluetoothAdapter adapter(){BluetoothManager m=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);return m==null?null:m.getAdapter();}
@@ -106,7 +119,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         });}
         @Override public void onScanFailed(int error){handler.post(()->{if(!scanning)return;stopScan();message("Scan failed "+error);});}
     };
-    @Override public void onRequestPermissionsResult(int code,String[] p,int[] r){super.onRequestPermissionsResult(code,p,r);if(code==PERMISSIONS){for(int x:r)if(x!=PackageManager.PERMISSION_GRANTED){message("Bluetooth permission required");return;}find();}}
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] r){super.onRequestPermissionsResult(code,p,r);if(code==PERMISSIONS){if(r.length==0)return;for(int x:r)if(x!=PackageManager.PERMISSION_GRANTED){message("Bluetooth permission required");return;}find();}}
     void chooseOfficialSource(boolean usb){
         ArrayList<String> rows=new ArrayList<>(),files=new ArrayList<>();
         for(String f:official)if(PresetCatalog.usb(f)==usb){rows.add(PresetCatalog.displayLabel(f));files.add(f);}

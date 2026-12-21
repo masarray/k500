@@ -1,6 +1,7 @@
 package com.sonkupik.k500;
 
 import android.graphics.*;
+import android.view.MotionEvent;
 import java.util.function.*;
 import java.util.Locale;
 
@@ -17,14 +18,14 @@ final class GraphicEditor {
         Param(String name,String unit,int lo,int hi,int color,boolean log,IntSupplier read,Change change){this.name=name;this.unit=unit;this.lo=lo;this.hi=hi;this.color=color;this.log=log;this.read=read;this.change=change;}
         int value(){return read.getAsInt();}
         float fraction(){int v=value();if(log)return GraphMath.clamp((float)(Math.log(Math.max(lo,v)/(double)lo)/Math.log(hi/(double)lo)),0,1);return GraphMath.clamp((v-lo)/(float)Math.max(1,hi-lo),0,1);}
-        void at(float f,boolean end){f=GraphMath.clamp(f,0,1);int v=log?(int)Math.round(lo*Math.pow(hi/(double)lo,f)):Math.round(lo+f*(hi-lo));change.set(v,end);}
+        int fromFraction(float f){f=GraphMath.clamp(f,0,1);return log?(int)Math.round(lo*Math.pow(hi/(double)lo,f)):Math.round(lo+f*(hi-lo));}
         String display(){int v=value();if(unit.equals("Hz"))return v>=1000?String.format(Locale.US,"%.2f kHz",v/1000.0):v+" Hz";if(unit.equals("ratio"))return v+":1";if(unit.equals("0.1s"))return String.format(Locale.US,"%.1f s",v/10.0);if(unit.equals("0.5dB"))return String.format(Locale.US,"%.1f dB",v/2.0);return v+(unit.isEmpty()?"":" "+unit);}
     }
     final String title;final int kind;final Param[] params;final Param[] filters;final Runnable back;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);private final Path path=new Path();private int drag=-1;
     private float ax=1,ay=1;private final Typeface face;private final Bitmap speaker;
     private final ResponsePaint responsePaint=new ResponsePaint();private static final float DL=140,DR=625;
-    private float delayOffset;private boolean delayMoved;private float delayStart;
+    private final PrecisionTouch axis=new PrecisionTouch();private boolean vertical;
     GraphicEditor(String title,int kind,Param[] params,Param[] filters,Runnable back,Typeface face,Bitmap speaker){this.title=title;this.kind=kind;this.params=params;this.filters=filters;this.back=back;this.face=face;this.speaker=speaker;}
     private void text(Canvas c,String t,float x,float y,float size,int color,Paint.Align align){
         p.setStyle(Paint.Style.FILL);p.setShader(null);p.setColor(color);p.setTypeface(face);p.setTextSize(size);p.setTextAlign(align);
@@ -116,36 +117,53 @@ final class GraphicEditor {
     private void filterButtons(Canvas c,int k){
         float top=rowTop(k)+49;for(int i=0;i<8;i++){float x=722+(i%4)*49,y=top+(i/4)*29;boolean on=filters[k].value()==i;box(c,x,y,x+45,y+25,on?(k==0?HP:LP):0xff293a40,4);text(c,TYPES[i],x+22.5f,y+12.5f,8,on?INK:0xffd6e3e5,Paint.Align.CENTER);}
     }
-    boolean touch(int action,float x,float y){
-        if(action==0){
+    void cancel(){drag=-1;}
+    boolean touch(int action,float x,float y,long time){
+        if(action==MotionEvent.ACTION_DOWN){
             drag=-1;if(x<87&&y>=59&&y<96){back.run();return true;}
             if(kind==DELAY){
                 for(int i=0;i<params.length;i++){float yy=78+i*121;Param v=params[i];
                     if(y>=yy+75&&y<=yy+96&&x>=734&&x<=902&&(x<=805||x>=831)){v.change.set(Math.max(v.lo,Math.min(v.hi,v.value()+(x<=805?-1:1))),true);return true;}}
                 if(x>=DL-36&&x<=DR+36&&y>=T-8&&y<=B){
                     int i=Math.min(params.length-1,Math.max(0,(int)((y-T)/(B-T-25)*params.length)));
-                    drag=100+i;delayOffset=x-delayX(i);delayStart=x;delayMoved=false;
-                }return true;
+                    drag=100+i;
+                }
+            }else{
+                if(filters!=null&&x>=722&&x<918)for(int k=0;k<2;k++){float top=rowTop(k)+49;if(y>=top&&y<top+58){int i=(int)((y-top)/29)*4+(int)((x-722)/49);if(i>=0&&i<8)filters[k].change.set(i,true);return true;}}
+                if(x>=714)for(int i=0;i<params.length;i++){float yy=rowTop(i);if(y>=yy-4&&y<yy+45){drag=i;break;}}
+                if(x>=L-15&&x<=R+15&&y>=T-15&&y<=B+15&&drag<0){
+                    if(kind==CROSSOVER||kind==FX_FILTER){
+                        float d0=Math.abs(x-(L+(R-L)*GraphMath.frequencyPosition(params[0].value()))),d1=Math.abs(x-(L+(R-L)*GraphMath.frequencyPosition(params[1].value())));drag=100+(d0<d1?0:1);
+                    }else if(kind==COMPRESSOR)drag=x>R-55?101:100;
+                    else drag=100+Math.min(params.length-1,Math.max(0,(int)((x-L)/(R-L)*params.length)));
+                }
             }
-            if(filters!=null&&x>=722&&x<918)for(int k=0;k<2;k++){float top=rowTop(k)+49;if(y>=top&&y<top+58){int i=(int)((y-top)/29)*4+(int)((x-722)/49);if(i>=0&&i<8)filters[k].change.set(i,true);return true;}}
-            if(x>=714)for(int i=0;i<params.length;i++){float yy=rowTop(i);if(y>=yy-4&&y<yy+45){drag=i;break;}}
-            if(x>=L-15&&x<=R+15&&y>=T-15&&y<=B+15&&drag<0){
-                if(kind==CROSSOVER||kind==FX_FILTER){float d0=Math.abs(x-(L+(R-L)*GraphMath.frequencyPosition(params[0].value()))),d1=Math.abs(x-(L+(R-L)*GraphMath.frequencyPosition(params[1].value())));drag=100+(d0<d1?0:1);}
-                else if(kind==COMPRESSOR){drag=x>R-55?101:100;}
-                else if(kind==DELAY)drag=100+Math.min(params.length-1,Math.max(0,Math.round((y-T)/(B-T)*(params.length+1)-1)));
-                else drag=100+Math.min(params.length-1,Math.max(0,(int)((x-L)/(R-L)*params.length)));
-            }
+            if(drag<0)return true;
+            int i=drag%100;Param v=params[i];vertical=false;
+            float anchor,lo,hi;
+            if(drag<100){lo=728;hi=908;anchor=lo+(hi-lo)*v.fraction();}
+            else if(kind==DELAY){lo=DL;hi=DR;anchor=delayX(i);}
+            else if(kind==CROSSOVER||kind==FX_FILTER){lo=L;hi=R;anchor=L+(R-L)*GraphMath.frequencyPosition(v.value());}
+            else if(kind==COMPRESSOR&&i==0){lo=compX(v.lo);hi=compX(v.hi);anchor=compX(v.value());}
+            else if(kind==COMPRESSOR){vertical=true;lo=T;hi=B;anchor=T+(B-T)*v.fraction();}
+            else{vertical=true;lo=T;hi=B;anchor=B-(B-T)*v.fraction();}
+            axis.begin(vertical?y:x,anchor,vertical?1/ay:1/ax,lo,hi,time);
+            return true;
         }
-        if(action==3){drag=-1;return true;}
-        if(drag<0)return true;boolean end=action==1;
-        if(kind==DELAY){if(!delayMoved&&Math.abs(x-delayStart)<2*ax){if(end)drag=-1;return true;}delayMoved=true;Param v=params[drag-100];v.at((x-delayOffset-DL)/(DR-DL),end);if(end)drag=-1;return true;}
-        if(drag<100)params[drag].at((x-728)/180,end);
-        else {int i=drag-100;Param v=params[i];
-            if(kind==CROSSOVER||kind==FX_FILTER)v.change.set(Math.max(v.lo,Math.min(v.hi,GraphMath.frequency((x-L)/(R-L)))),end);
-            else if(kind==COMPRESSOR&&i==0)v.change.set(Math.round(GraphMath.clamp((x-L)/(R-L)*60-60,v.lo,v.hi)),end);
-            else if(kind==COMPRESSOR){double th=params[0].value(),out=(B-y)/(B-T)*60-60;v.change.set((int)GraphMath.clamp((float)Math.round((-th)/Math.max(.001,out-th)),1,100),end);}
-            else if(kind==DELAY)v.at((x-L)/(R-L),end);else v.at((B-y)/(B-T),end);
+        if(action==MotionEvent.ACTION_CANCEL){cancel();return true;}
+        if(drag<0)return true;
+        if(action!=MotionEvent.ACTION_MOVE&&action!=MotionEvent.ACTION_UP)return true;
+        float a=axis.move(vertical?y:x,time);
+        if(axis.moved()){
+            int i=drag%100;Param v=params[i];int value;
+            if(drag<100)value=v.fromFraction((a-728)/180);
+            else if(kind==DELAY)value=v.fromFraction((a-DL)/(DR-DL));
+            else if(kind==CROSSOVER||kind==FX_FILTER)value=Math.max(v.lo,Math.min(v.hi,GraphMath.frequency((a-L)/(R-L))));
+            else if(kind==COMPRESSOR&&i==0)value=Math.round(GraphMath.clamp((a-L)/(R-L)*60-60,v.lo,v.hi));
+            else if(kind==COMPRESSOR)value=v.fromFraction((a-T)/(B-T));
+            else value=v.fromFraction((B-a)/(B-T));
+            if(value!=v.value())v.change.set(value,action==MotionEvent.ACTION_UP);
         }
-        if(end)drag=-1;return true;
+        if(action==MotionEvent.ACTION_UP)cancel();return true;
     }
 }

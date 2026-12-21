@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 : "${SDK:?Set ANDROID_HOME to installed Android SDK}"
 BT="${K500_BUILD_TOOLS:-$SDK/build-tools/35.0.0}"
-JAR="$SDK/platforms/android-35/android.jar"
+JAR="$SDK/platforms/android-36/android.jar"
 SRC="$ROOT/android/app/src/main"
 OUT="${K500_ANDROID_OUT:-$ROOT/android/build}"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets"
@@ -36,7 +36,23 @@ KEYSTORE="${K500_FIELD_KEYSTORE:-$OUT/field-debug.jks}"
 if [[ ! -f "$KEYSTORE" ]]; then
   keytool -genkeypair -keystore "$KEYSTORE" -alias k500-field -storepass android -keypass android -dname "CN=K500 Field Test,O=SonKuPik" -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
 fi
-"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$OUT/SonKuPik-K500-0.7-FIELD.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/SonKuPik-K500-0.7-FIELD.apk"
-"$BT/aapt2" dump badging "$OUT/SonKuPik-K500-0.7-FIELD.apk" | head -8
-sha256sum "$OUT/SonKuPik-K500-0.7-FIELD.apk"
+"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$OUT/SonKuPik-K500-0.8-FIELD.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/SonKuPik-K500-0.8-FIELD.apk"
+"$BT/aapt2" dump badging "$OUT/SonKuPik-K500-0.8-FIELD.apk" | head -8
+sha256sum "$OUT/SonKuPik-K500-0.8-FIELD.apk"
+
+# Optional Play bundle from exactly the same compilation and assets.
+# Unsigned by default; supply the owner's actual upload key separately.
+if [[ -n "${K500_BUNDLETOOL:-}" ]]; then
+  MODULE="$OUT/play-module"
+  rm -rf "$MODULE"; mkdir -p "$MODULE/manifest" "$MODULE/dex"
+  "$BT/aapt2" link --proto-format "$OUT/resources.zip" -o "$OUT/play-proto.apk" -I "$JAR" --manifest "$SRC/AndroidManifest.xml" -A "$OUT/assets"
+  unzip -q "$OUT/play-proto.apk" -d "$MODULE"
+  mv "$MODULE/AndroidManifest.xml" "$MODULE/manifest/AndroidManifest.xml"
+  cp "$OUT/dex/classes.dex" "$MODULE/dex/"
+  rm -f "$OUT/play-base.zip" "$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+  (cd "$MODULE" && zip -q -r "$OUT/play-base.zip" manifest dex assets res resources.pb)
+  java -jar "$K500_BUNDLETOOL" build-bundle --modules="$OUT/play-base.zip" --output="$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+  java -jar "$K500_BUNDLETOOL" validate --bundle="$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+  sha256sum "$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+fi

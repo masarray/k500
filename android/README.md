@@ -1,4 +1,4 @@
-# SonKuPik K500 Android — 0.7 FIELD
+# SonKuPik K500 Android — 0.8 candidate
 Native landscape remote, Android 9+; no WebView, DSP engine, account or network dependency. Desktop source remains untouched.
 
 - Figma version `2434967937369581754`, nine 932×430 design frames, original hardware assets and Plus Jakarta Sans. Scene JSON preserves editable element geometry and exact exported asset references. Canvas draws the elements, not a full-screen screenshot. Scene model built once, artwork cached, static glow bitmap cached, event-driven invalidation only.
@@ -13,7 +13,7 @@ Native landscape remote, Android 9+; no WebView, DSP engine, account or network 
 - Android BLE APIs: https://developer.android.com/develop/connectivity/bluetooth/ble/ble-overview and https://developer.android.com/reference/android/bluetooth/BluetoothGatt.
 
 ## Build and test
-Install Android SDK platform 35/build-tools 35.0.0 and JDK 17 or 21, Python 3, zip. No Gradle dependency is necessary.
+Install Android SDK platform 36/build-tools 35.0.0 and JDK 17 or 21, Python 3, zip. No Gradle dependency is necessary.
 
     export ANDROID_HOME=/path/to/sdk
     bash android/tests/run-contracts.sh
@@ -25,7 +25,7 @@ The local field signing key is generated into ignored `android/build/`; retain i
 1. Install the signed FIELD APK and verify all nine landscape pages against Figma and gesture handling.
 2. Choose System → Find K500 → actual K500 BLE device. Record whether connection progresses through service discovery, heartbeat, handshake and 939-byte hydration.
 3. With a non-critical sound output, change one master volume, then verify device response/readback and disconnect/reconnect. Test EQ drag, pinch, rapidly changing faders.
-4. Confirm 10 native slots and 51 bundled presets; preview offline. Only test Store on an explicitly selected sacrificial slot after the normal live path is confirmed.
+4. Confirm 10 native slots and 50 bundled presets; preview offline. Only test Store on an explicitly selected sacrificial slot after the normal live path is confirmed.
 5. Do not promote this APK to stable until real BLE device, visual, performance and complete feature acceptance.
 
 ### FIELD 0.3 — direct graphical editors
@@ -33,3 +33,6 @@ DSP parameter editing no longer uses nested native list/value dialogs: crossover
 
 ## 0.5 graphical editors
 The delay cabinet is the unchanged owner-owned ArSonMix DLMS asset `assets/lms/dlms-v72-speaker-skeleton.png` (ArSonMix HEAD fd27b7a9955c176a69b7afa63a8e209f19c1e48e). The equivalent path uses 343 m/s; the K500 delay remains 0–50 ms as in the existing editor.
+
+### FIELD 0.8 — precision input and Play candidate
+Shared relative touch axes anchor to current state, reject initial jitter, attenuate slow motion, and accelerate fast movement without queued animation or release snap. PEQ node hit targets are bounded; the graph and three inspector parameters use the same touch contract. Pinch Q is logarithmic and tracked by pointer IDs; lifting a finger rebases the surviving pointer. Every PEQ (including direct Echo access) uses the same editor. Other graphical controls and faders also use relative adjustment. The native protocol bytes and preset assets are unchanged. Per-band response samples are cached until their parameters change; BLE retains the existing latest-value coalescer and flushes on release. API 36 and optional validated AAB build; see [Play checklist](PLAY_CONSOLE.md). Physical touch latency, BLE reliability, accessibility and production signing still require qualification.
