@@ -10,3 +10,17 @@
 - Validate phone/tablet Android 9–16 incl. API 36 immersive insets, rotation/windowing, permissions, offline, screen reader/accessibility and sustained interaction. API 36 restricted resizability opt-out is temporary while this landscape console is optimized for wide screens.
 - New personal accounts created after 2023-11-13 require closed test with 12 continuously opted-in testers for 14 days before applying for production access. Confirm account-specific requirements.
 - No publication or claim of production qualification until these gates, Play review and owner acceptance.
+
+
+## GitHub Actions — signed Google Play AAB
+
+The manually dispatched workflow [K500 Android Play — Signed AAB](../.github/workflows/android-play-aab.yml) lives on the default \`main\` branch, builds the live \`feat/android-k500-ble-field\` branch on an unprivileged runner, and signs its unsigned AAB **on a separate clean runner** using the registered Play Console upload key. The workflow never publishes to Play automatically, never edits the desktop stable release, and refuses a moved source branch. Current signer fingerprint is locked to the Play-accepted 0.8 upload certificate.
+
+One-time repository **Actions secrets** (Settings → Secrets and variables → Actions) required:
+- \`K500_ANDROID_UPLOAD_KEYSTORE_B64\`: base64 content of \`SonKuPik-K500-Play-Upload-Key.p12\` generated for the Play-accepted 0.8 build.
+- \`K500_ANDROID_UPLOAD_PASSWORD\`: exact trimmed string from \`SonKuPik-K500-Upload-Key-Password.txt\`. PKCS#12 private-key password is the same.
+Never commit or paste these secret values into issues or chat. Backup the original \`.p12\` and password securely off GitHub.
+
+Manual operation: Actions → K500 Android Play — Signed AAB → Run workflow → main. Download the signed AAB from the successful run's artifact. For Play updates, increase both AndroidManifest.xml \`versionCode\` and \`versionName\` on the Android branch before running. Release files are named dynamically from manifest \`versionName\`.
+
+Checks are targeted: source SHA and package/version, Android compile + bundletool validation, exact original AAB payload preservation, JAR signature, and immutable upload certificate fingerprint. The Google Play upload key cannot be automatically configured by this repository's ordinary GitHub connection. See \`docs/ANDROID_PLAY_RELEASE_AUTOMATION.md\` on main for the user setup guide.

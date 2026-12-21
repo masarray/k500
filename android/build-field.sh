@@ -7,6 +7,20 @@ BT="${K500_BUILD_TOOLS:-$SDK/build-tools/35.0.0}"
 JAR="$SDK/platforms/android-36/android.jar"
 SRC="$ROOT/android/app/src/main"
 OUT="${K500_ANDROID_OUT:-$ROOT/android/build}"
+# Release filenames follow the canonical versionName in AndroidManifest.xml.
+VERSION_NAME="$(python3 - "$SRC/AndroidManifest.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+print(root.attrib["{http://schemas.android.com/apk/res/android}versionName"])
+PY
+)"
+[[ "$VERSION_NAME" =~ ^[0-9]+(\.[0-9]+)*$ ]] || {
+  echo "Invalid Android versionName" >&2; exit 1
+}
+FIELD_APK="$OUT/SonKuPik-K500-$VERSION_NAME-FIELD.apk"
+UNSIGNED_AAB="$OUT/SonKuPik-K500-$VERSION_NAME-UNSIGNED.aab"
+
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets"
 rm -rf "$OUT/classes" "$OUT/dex" "$OUT/assets"; mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/assets/presets"
 cp -a "$SRC/assets/." "$OUT/assets/"
@@ -36,10 +50,10 @@ KEYSTORE="${K500_FIELD_KEYSTORE:-$OUT/field-debug.jks}"
 if [[ ! -f "$KEYSTORE" ]]; then
   keytool -genkeypair -keystore "$KEYSTORE" -alias k500-field -storepass android -keypass android -dname "CN=K500 Field Test,O=SonKuPik" -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
 fi
-"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$OUT/SonKuPik-K500-0.8-FIELD.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/SonKuPik-K500-0.8-FIELD.apk"
-"$BT/aapt2" dump badging "$OUT/SonKuPik-K500-0.8-FIELD.apk" | head -8
-sha256sum "$OUT/SonKuPik-K500-0.8-FIELD.apk"
+"$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks "$KEYSTORE" --ks-key-alias k500-field --ks-pass pass:android --key-pass pass:android --out "$FIELD_APK" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "$FIELD_APK"
+"$BT/aapt2" dump badging "$FIELD_APK" | head -8
+sha256sum "$FIELD_APK"
 
 # Optional Play bundle from exactly the same compilation and assets.
 # Unsigned by default; supply the owner's actual upload key separately.
@@ -50,9 +64,9 @@ if [[ -n "${K500_BUNDLETOOL:-}" ]]; then
   unzip -q "$OUT/play-proto.apk" -d "$MODULE"
   mv "$MODULE/AndroidManifest.xml" "$MODULE/manifest/AndroidManifest.xml"
   cp "$OUT/dex/classes.dex" "$MODULE/dex/"
-  rm -f "$OUT/play-base.zip" "$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+  rm -f "$OUT/play-base.zip" "$UNSIGNED_AAB"
   (cd "$MODULE" && zip -q -r "$OUT/play-base.zip" manifest dex assets res resources.pb)
-  java -jar "$K500_BUNDLETOOL" build-bundle --modules="$OUT/play-base.zip" --output="$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
-  java -jar "$K500_BUNDLETOOL" validate --bundle="$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
-  sha256sum "$OUT/SonKuPik-K500-0.8-UNSIGNED.aab"
+  java -jar "$K500_BUNDLETOOL" build-bundle --modules="$OUT/play-base.zip" --output="$UNSIGNED_AAB"
+  java -jar "$K500_BUNDLETOOL" validate --bundle="$UNSIGNED_AAB"
+  sha256sum "$UNSIGNED_AAB"
 fi
