@@ -29,19 +29,24 @@ public final class MainActivity extends Activity implements Session.Ui {
     byte[] selected,saveSnapshot;String selectedName="",selectedFile="";String[] official;int localSlot;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(panel==null||!panel.back())finish();});
-        immersive();rememberedDevice=getPreferences(MODE_PRIVATE).getString("lastK500","");session=new Session(this,handler,this);
+        rememberedDevice=getPreferences(MODE_PRIVATE).getString("lastK500","");session=new Session(this,handler,this);
         try{official=PresetCatalog.ordered(getAssets().list("presets"));try(InputStream in=getAssets().open("presets/"+official[0])){select(Scene.read(in),official[0]);}panel=new PanelView(this,new Scene(this));FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(0xff101516);frame.addView(panel,new FrameLayout.LayoutParams(-1,-1));frame.setOnApplyWindowInsetsListener((v,insets)->{DisplayCutout c=insets.getDisplayCutout();v.setPadding(c==null?0:c.getSafeInsetLeft(),c==null?0:c.getSafeInsetTop(),c==null?0:c.getSafeInsetRight(),c==null?0:c.getSafeInsetBottom());return insets;});setContentView(frame);handler.post(this::restoreConnection);}
         catch(Exception e){TextView error=new TextView(this);error.setText("K500 cannot load design assets: "+e.getMessage());setContentView(error);}
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(panel==null||!panel.back())finish();});
     }
     @Override public void onBackPressed(){if(panel!=null&&panel.back())return;super.onBackPressed();}
+    // Insets controllers exist only once the decor is installed and attached.
+    // Some OEM PhoneWindow implementations dereference a null DecorView during onCreate.
     void immersive(){
+        View decor=getWindow().peekDecorView();
+        if(decor==null||!decor.isAttachedToWindow())return;
         if(Build.VERSION.SDK_INT>=30){
             getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController c=getWindow().getInsetsController();
+            WindowInsetsController c=decor.getWindowInsetsController();
             if(c!=null){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}
-        }else getWindow().getDecorView().setSystemUiVisibility(5894|1024|512);
+        }else decor.setSystemUiVisibility(5894|1024|512);
     }
+    @Override public void onAttachedToWindow(){super.onAttachedToWindow();immersive();}
     @Override public void onWindowFocusChanged(boolean has){super.onWindowFocusChanged(has);if(has)immersive();}
     @Override protected void onDestroy(){stopScan();if(session!=null)session.disconnect();super.onDestroy();}
     @Override public void changed(){if(panel!=null)panel.invalidate();if(session!=null&&session.connectedDevice()!=null){

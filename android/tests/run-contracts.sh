@@ -35,4 +35,13 @@ assert [b['k'][1]['t'] for b in banks]==['01–10','11–20','21–30','31–40'
 assert all(x['id']!='198:6593' for x in panel['k'])
 assert next(x for x in panel['k'] if x['id']=='198:6556')['t']=='PRESET LIBRARY · 50 PRESETS'
 print('Android preset scene: five equal rows, continuous ranges, no protected row')
+activity=(root/'android/app/src/main/java/com/sonkupik/k500/MainActivity.java').read_text()
+startup=activity.split('void onCreate(Bundle b){',1)[1].split('@Override public void onBackPressed',1)[0]
+assert 'immersive()' not in startup, 'Fullscreen must not access decor from onCreate'
+assert startup.rindex('setContentView(')<startup.index('getOnBackInvokedDispatcher()'), 'Back dispatcher must follow content installation'
+immersive=activity.split('void immersive(){',1)[1].split('@Override public void onAttachedToWindow',1)[0]
+assert immersive.index('decor==null||!decor.isAttachedToWindow()')<immersive.index('decor.getWindowInsetsController()')
+assert 'getWindow().getInsetsController()' not in activity
+assert 'if(has)immersive();' in activity and 'super.onAttachedToWindow();immersive();' in activity
+print('Immersive startup lifecycle: attached decor only, focus recovery, no premature window controller')
 PY
