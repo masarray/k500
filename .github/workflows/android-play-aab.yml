@@ -1,0 +1,197 @@
+name: K500 Android Play - Signed AAB
+
+# Manual only. No automatic Play submission or Windows release changes.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Optional exact current Android branch SHA (blank uses latest HEAD)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k500-android-play
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compile unsigned AAB (no secrets)
+    if: github.actor == 'masarray' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - name: Resolve exact Android source
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GITHUB_REPOSITORY/branches/feat/android-k500-ble-field" --jq '.commit.sha')"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          if [[ -n "$REQUESTED_SHA" && "$REQUESTED_SHA" != "$head" ]]; then
+            echo "Android branch has advanced; rerun against current HEAD" >&2
+            exit 1
+          fi
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact source without retained credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+
+      - name: Verify source and manifest version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "${{ steps.source.outputs.sha }}" ]] || exit 1
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          import xml.etree.ElementTree as ET
+          root = ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          name, code = root.get(ns+"versionName"), root.get(ns+"versionCode")
+          if root.get("package") != "com.sonkupik.k500":
+              raise SystemExit("Unexpected Android package ID")
+          if not name or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", name):
+              raise SystemExit("Invalid versionName")
+          if not code or not code.isdecimal() or int(code) < 8:
+              raise SystemExit("Invalid versionCode")
+          print("name="+name)
+          print("code="+code)
+          PY
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 36 + Build Tools 35
+        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0'
+
+      - name: Download SHA256-pinned Google bundletool
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 2 -o "$RUNNER_TEMP/bundletool.jar" \
+            'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar'
+          printf '%s  %s\n' \
+            'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' \
+            "$RUNNER_TEMP/bundletool.jar" | sha256sum --check -
+
+      - name: Build and validate unsigned AAB
+        shell: bash
+        env:
+          K500_BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          set -euo pipefail
+          bash android/build-field.sh
+          aab="android/build/SonKuPik-K500-${{ steps.version.outputs.name }}-UNSIGNED.aab"
+          test -s "$aab"
+          java -jar "$K500_BUNDLETOOL" validate --bundle="$aab"
+
+      - name: Ensure source branch remained unchanged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          live="$(gh api "repos/$GITHUB_REPOSITORY/branches/feat/android-k500-ble-field" --jq '.commit.sha')"
+          [[ "$live" == "${{ steps.source.outputs.sha }}" ]] || {
+            echo "Source moved during build; rerun" >&2; exit 1;
+          }
+
+      - name: Transfer unsigned AAB without credentials
+        uses: actions/upload-artifact@v4
+        with:
+          name: k500-unsigned-code${{ steps.version.outputs.code }}
+          path: android/build/SonKuPik-K500-${{ steps.version.outputs.name }}-UNSIGNED.aab
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  sign:
+    name: Sign on clean runner and publish downloadable AAB
+    needs: build
+    if: github.actor == 'masarray' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm source branch still current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          live="$(gh api "repos/$GITHUB_REPOSITORY/branches/feat/android-k500-ble-field" --jq '.commit.sha')"
+          [[ "$live" == "$EXPECTED_SHA" ]] || {
+            echo "Source moved before signing; rerun" >&2; exit 1;
+          }
+
+      - name: Checkout trusted signer from workflow's main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download unsigned bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: k500-unsigned-code${{ needs.build.outputs.code }}
+          path: unsigned
+
+      - name: Sign with previously registered Play upload key
+        shell: bash
+        env:
+          K500_KEYSTORE_B64: ${{ secrets.K500_ANDROID_UPLOAD_KEYSTORE_B64 }}
+          K500_PLAY_PASSWORD: ${{ secrets.K500_ANDROID_UPLOAD_PASSWORD }}
+          SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          VERSION_NAME: ${{ needs.build.outputs.name }}
+          VERSION_CODE: ${{ needs.build.outputs.code }}
+        run: |
+          set -euo pipefail
+          [[ -n "$K500_KEYSTORE_B64" && -n "$K500_PLAY_PASSWORD" ]] || {
+            echo "Missing GitHub Actions signing secrets; see setup guide" >&2; exit 1;
+          }
+          umask 077
+          KEYFILE="$RUNNER_TEMP/k500-play-upload.p12"
+          trap 'shred -u "$KEYFILE" 2>/dev/null || rm -f "$KEYFILE"' EXIT
+          printf '%s' "$K500_KEYSTORE_B64" | base64 -d > "$KEYFILE"
+          export K500_PLAY_KEYSTORE="$KEYFILE"
+          mkdir -p dist
+          aab="dist/SonKuPik-K500-v$VERSION_NAME-code$VERSION_CODE-SIGNED.aab"
+          bash tools/android/sign-play-aab.sh "unsigned/SonKuPik-K500-$VERSION_NAME-UNSIGNED.aab" "$aab"
+          (cd dist && sha256sum *.aab > SHA256SUMS.txt)
+          printf 'Source SHA: %s\nVersion name: %s\nVersion code: %s\nCertificate SHA256: %s\n' \
+            "$SOURCE_SHA" "$VERSION_NAME" "$VERSION_CODE" \
+            '9E:D6:49:8B:CE:4E:73:B2:12:9D:4E:41:F2:6A:DC:60:CA:18:A4:24:88:F2:66:C5:F1:19:FC:4B:06:D5:33:B0' > dist/BUILD_INFO.txt
+
+      - name: Upload signed release bundle as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: k500-play-v${{ needs.build.outputs.name }}-code${{ needs.build.outputs.code }}-signed
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
