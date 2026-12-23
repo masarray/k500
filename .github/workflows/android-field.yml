@@ -15,20 +15,27 @@ concurrency:
 jobs:
   field:
     if: github.ref == 'refs/heads/feat/android-k500-ble-field'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          lfs: true
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
       - name: Install Android tools
         run: |
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager="$(command -v sdkmanager)"; fi
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36' 'build-tools;35.0.0'
+          test -s "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
       - name: Native protocol regressions
         run: bash android/tests/run-contracts.sh
       - name: Build and verify FIELD APK
