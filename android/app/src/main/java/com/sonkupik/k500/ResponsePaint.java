@@ -53,4 +53,17 @@ final class ResponsePaint {
     void crossoverLine(Canvas c,float l,float t,float r,float b){
         int s=c.save();c.clipRect(l,t,r,b+2);glow(c,total,l,r,t,(b-t)/48f,0xff99f3f5);c.restoreToCount(s);
     }
+    /** All outputs share the same axes; only selected curve has luminous emphasis. */
+    void outputCurve(Canvas c,float l,float t,float r,float b,float[] a,int col,boolean selected){
+        int s=c.save();c.clipRect(l,t,r,b);float scale=(b-t)/60f;
+        shape(a,l,r,t,scale,false);path.lineTo(r,b);path.lineTo(l,b);path.close();
+        p.setStyle(Paint.Style.FILL);gradient(col,b,t,selected?88:25);c.drawPath(path,p);
+        p.setShader(null);p.setAlpha(255);shape(a,l,r,t,scale,false);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeJoin(Paint.Join.ROUND);p.setStrokeCap(Paint.Cap.ROUND);
+        int rgb=col&0xffffff;
+        if(selected){p.setColor(rgb|0x26000000);p.setStrokeWidth(9);c.drawPath(path,p);
+            p.setColor(rgb|0x66000000);p.setStrokeWidth(5);c.drawPath(path,p);}
+        p.setColor(selected?0xff000000|((rgb&0xfefefe)>>1)|0x007f7f7f:rgb|0x90000000);
+        p.setStrokeWidth(selected?2.8f:1.15f);c.drawPath(path,p);p.setStyle(Paint.Style.FILL);c.restoreToCount(s);
+    }
 }

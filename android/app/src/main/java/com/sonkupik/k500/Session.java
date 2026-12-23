@@ -110,6 +110,12 @@ final class Session implements BleTransport.Listener {
         if(immediate){if(debounce!=null)h.removeCallbacks(debounce);debounce=null;drain();}
         else if(debounce==null){debounce=()->{debounce=null;drain();};h.postDelayed(debounce,32);}
     }
+    boolean linkPreviewEdge(int zone,boolean hp,int freq){
+        if(!workspace.hasPreview()||workspace.synced())return false;
+        boolean[] applied={false};
+        workspace.editLocal(m->applied[0]=OutputProfile.linkEdge(m,zone,hp,freq));
+        if(applied[0])ui.changed();return applied[0];
+    }
     void editLocalTone(int row,int value){
         if(workspace.editLocal(m->State.setLocalTone(m,row,value)))ui.changed();
     }

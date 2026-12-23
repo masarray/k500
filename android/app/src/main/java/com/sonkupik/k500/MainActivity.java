@@ -131,6 +131,25 @@ public final class MainActivity extends Activity implements Session.Ui {
         if(rows.isEmpty()){message("No matching presets");return;}
         new AlertDialog.Builder(this).setTitle("Choose preset").setSingleChoiceItems(rows.toArray(new String[0]),files.indexOf(selectedFile),(d,i)->{selectOfficial(files.get(i));d.dismiss();}).show();
     }
+    private final String[][] aliasCache=new String[2][4];
+    private String outputAliasKey(byte[] memory,int zone){return "outputAlias."+(OutputProfile.pro(memory)?"pro4":"normal")+"."+zone;}
+    String outputName(byte[] memory,int zone){int mode=OutputProfile.pro(memory)?1:0;String name=aliasCache[mode][zone];
+        if(name==null)aliasCache[mode][zone]=name=getPreferences(MODE_PRIVATE).getString(outputAliasKey(memory,zone),OutputProfile.name(memory,zone));return name;}
+    void renameOutput(byte[] memory,int zone){
+        final String key=outputAliasKey(memory,zone);final int mode=OutputProfile.pro(memory)?1:0;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        input.setText(outputName(memory,zone));input.selectAll();
+        new AlertDialog.Builder(this).setTitle("Rename "+OutputProfile.PHYSICAL[zone]).setView(input)
+            .setNegativeButton("Cancel",null).setNeutralButton("Reset",(d,w)->{getPreferences(MODE_PRIVATE).edit().remove(key).apply();aliasCache[mode][zone]=null;changed();})
+            .setPositiveButton("Save",(d,w)->{String name=input.getText().toString().trim();if(!name.isEmpty()){getPreferences(MODE_PRIVATE).edit().putString(key,name).apply();aliasCache[mode][zone]=name;changed();}}).show();
+    }
+    void chooseProPreset(){
+        new AlertDialog.Builder(this).setTitle("4-way crossover · music templates")
+            .setItems(OutputProfile.LABELS,(d,i)->{String f=OutputProfile.PRESETS[i];
+                try(InputStream in=getAssets().open("pro-presets/"+f)){select(Scene.read(in),f);if(f.equals(selectedFile)){selectedName="PRO4 "+f.substring(5,f.length()-5);changed();}}
+                catch(IOException e){message("Cannot read PRO preset");}
+            }).setNegativeButton("Cancel",null).show();
+    }
     void selectOfficial(String f){try(InputStream in=getAssets().open("presets/"+f)){select(Scene.read(in),f);}catch(IOException e){message("Cannot read preset");}}
     void select(byte[] b,String name){
         try{
@@ -157,7 +176,7 @@ public final class MainActivity extends Activity implements Session.Ui {
         try{byte[] edited=session.exportPreview();upload=edited!=null?edited:selected;}
         catch(IllegalArgumentException ex){message(ex.getMessage());return;}
         String[] slots=new String[10];for(int i=0;i<10;i++)slots[i]="Slot "+(i+1);
-        new AlertDialog.Builder(this).setTitle("Send "+selectedName+" to K500").setItems(slots,(d,i)->new AlertDialog.Builder(this).setTitle("Replace slot "+(i+1)+"?").setMessage("This writes the selected preset permanently, then recalls it and reads back the device.").setNegativeButton("Cancel",null).setPositiveButton("Send",(x,y)->{if(!session.upload(i+1,upload))message("Still applying live changes. Try again.");}).show()).show();
+        new AlertDialog.Builder(this).setTitle("Send "+selectedName+" to K500").setItems(slots,(d,i)->new AlertDialog.Builder(this).setTitle("Replace slot "+(i+1)+"?").setMessage(OutputProfile.pro(State.preview(upload))?"Check speaker wiring and manufacturer crossover limits first. Templates are MUSIC-only starting points; mute external amplifiers before sending. This replaces and recalls the selected slot.":"This writes the selected preset permanently, then recalls it and reads back the device.").setNegativeButton("Cancel",null).setPositiveButton("Send",(x,y)->{if(!session.upload(i+1,upload))message("Still applying live changes. Try again.");}).show()).show();
     }
     @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);
         if(req==ENABLE_BT&&result==RESULT_OK){find();return;}

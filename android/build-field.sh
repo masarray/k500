@@ -31,6 +31,7 @@ done
 rm -rf "$OUT/generated-presets"
 PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/generate_uaudio_presets.py" --source "$ROOT/resources/presets" --output "$OUT/generated-presets"
 cp "$OUT"/generated-presets/*.k500 "$OUT/assets/presets/"
+PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/android/tools/generate_pro_presets.py" "$OUT/assets/pro-presets"
 # Optional ECJ compiler for SDK-only systems without javac. A JDK 17/21 is preferred.
 mapfile -t SOURCES < <(find "$SRC/java" -name '*.java' | sort)
 if command -v javac >/dev/null; then

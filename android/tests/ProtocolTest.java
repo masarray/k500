@@ -142,6 +142,34 @@ public final class ProtocolTest {
                 byte[] copy=b.clone();copy[0]^=1;try{State.slot(copy);throw new AssertionError("corrupt donor accepted");}catch(IllegalArgumentException expected){}
             }
         }}
+        if(args.length>1){
+            int[][] edges={{35,90,250,2500},{40,100,300,3000},{45,110,350,4000}};
+            for(int i=0;i<OutputProfile.PRESETS.length;i++){
+                byte[] donor=Files.readAllBytes(Paths.get(args[1],OutputProfile.PRESETS[i]));
+                byte[] mPro=State.preview(donor);check(OutputProfile.pro(mPro),"PRO native name");
+                OutputProfile.Curves curves=new OutputProfile.Curves();
+                for(int zoneIdx=0;zoneIdx<4;zoneIdx++){
+                    int h=edges[i][3-zoneIdx],l=zoneIdx==0?20000:edges[i][4-zoneIdx];
+                    check(State.file16(mPro,OutputProfile.cutoffField(zoneIdx,true))==h&&State.file16(mPro,OutputProfile.cutoffField(zoneIdx,false))==l,"four-way matched edges");
+                    check(OutputProfile.rowZone(mPro,zoneIdx)==3-zoneIdx&&State.volume(mPro,zoneIdx+3)==-15,"physical mapping and starting gain");
+                    float[] curve=curves.get(mPro,zoneIdx);float[] before=curve.clone();
+                    check(curve==curves.get(mPro,zoneIdx)&&Arrays.equals(before,curve),"cached response");
+                    check(u(mPro[OutputProfile.typeOffset(zoneIdx,true)])==7&&u(mPro[OutputProfile.typeOffset(zoneIdx,false)])==7,"LR24 active types");
+                    State.putFile16(mPro,OutputProfile.cutoffField(zoneIdx,true),h+1);
+                    check(curve==curves.get(mPro,zoneIdx)&&!Arrays.equals(before,curve),"response invalidation");
+                }
+                byte[] linked=State.preview(donor);
+                check(OutputProfile.linkEdge(linked,1,true,edges[i][2]+20),"adjacent preview link");
+                check(State.file16(linked,OutputProfile.cutoffField(1,true))==State.file16(linked,OutputProfile.cutoffField(2,false)),"linked edge exact");
+                check(!OutputProfile.linkEdge(linked,0,false,19000),"outer edge independent");
+                byte[] edited=State.exportPreview(donor,mPro);
+                int[] sections={3,5,7,9};
+                for(int zoneIdx=0;zoneIdx<4;zoneIdx++){int section=sections[zoneIdx],foot=State.fileEq[section]+2+State.count[section]*8;
+                    check(u16(edited,foot+10)==State.file16(mPro,OutputProfile.cutoffField(zoneIdx,true)),"desktop primary HP footer mirrors editor");}
+                check(Arrays.equals(State.slot(edited),Arrays.copyOf(mPro,SLOT)),"PRO round trip after edit");
+            }
+            System.err.println("3 PRO presets: physical mapping, all LR24 edges, cached graph, edited native/desktop round trip passed");
+        }
         System.err.println("Golden command, packet fragmentation, checksum and slot tests passed");
     }
 }

@@ -7,15 +7,16 @@ mkdir -p "$WORK/classes" "$WORK/presets"
 cp "$ROOT"/resources/presets/*.k500 "$WORK/presets/"
 python3 "$ROOT/tools/generate_uaudio_presets.py" --source "$ROOT/resources/presets" --output "$WORK/generated"
 cp "$WORK"/generated/*.k500 "$WORK/presets/"
+python3 "$ROOT/android/tools/generate_pro_presets.py" "$WORK/pro"
 SRC="$ROOT/android/app/src/main/java/com/sonkupik/k500"
 if command -v javac >/dev/null; then
- javac -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$SRC/PresetCatalog.java" "$SRC/PrecisionTouch.java" "$ROOT/android/tests/PrecisionTouchTest.java" "$ROOT/android/tests/ProtocolTest.java"
+ javac -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$SRC/OutputProfile.java" "$SRC/PresetCatalog.java" "$SRC/PrecisionTouch.java" "$ROOT/android/tests/PrecisionTouchTest.java" "$ROOT/android/tests/ProtocolTest.java"
 else
  : "${K500_ECJ:?Set K500_ECJ or install JDK}"
- java -jar "$K500_ECJ" -source 17 -target 17 -proc:none -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$SRC/PresetCatalog.java" "$SRC/PrecisionTouch.java" "$ROOT/android/tests/PrecisionTouchTest.java" "$ROOT/android/tests/ProtocolTest.java"
+ java -jar "$K500_ECJ" -source 17 -target 17 -proc:none -d "$WORK/classes" "$SRC/Protocol.java" "$SRC/State.java" "$SRC/Workspace.java" "$SRC/Viewport.java" "$SRC/GraphMath.java" "$SRC/OutputProfile.java" "$SRC/PresetCatalog.java" "$SRC/PrecisionTouch.java" "$ROOT/android/tests/PrecisionTouchTest.java" "$ROOT/android/tests/ProtocolTest.java"
 fi
 java -cp "$WORK/classes" com.sonkupik.k500.PrecisionTouchTest
-java -cp "$WORK/classes" com.sonkupik.k500.ProtocolTest "$WORK/presets" > "$WORK/hashes"
+java -cp "$WORK/classes" com.sonkupik.k500.ProtocolTest "$WORK/presets" "$WORK/pro" > "$WORK/hashes"
 PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$WORK" <<'PY'
 import hashlib,pathlib,sys
 root,work=map(pathlib.Path,sys.argv[1:])

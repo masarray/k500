@@ -134,6 +134,16 @@ final class State {
             put16(out,src+2,u16(memory,dst));put16(out,src+4,u(memory[dst+2]));
             put16(out,src+6,((u(memory[dst+3])&128)!=0?-1:1)*u(memory[dst+4]));
         }
+        // Primary output filter footers mirror edited native scalar fields for Desktop import.
+        // Do not normalize donor fields or touch unverified Alt data.
+        int[] primary={3,5,7,9};
+        for(int z=0;z<4;z++)for(int edge=0;edge<2;edge++){
+            int field=0xa0+8*z+4*edge,type=0x2c+0x14*z+2*edge;
+            int foot=fileEq[primary[z]]+2+count[primary[z]]*8+(edge==0?8:0);
+            if(file16(memory,field)!=file16(original,field))put16(out,foot+2,file16(memory,field));
+            int code=u(memory[type]);
+            if(code!=u(original[type])&&code>=1&&code<=7)put16(out,foot,(edge==0?0x400:0x300)|code);
+        }
         System.arraycopy(memory,0x27c,out,0x44c,4);
         System.arraycopy(memory,0x280,out,0x454,16);
         int sum=0;for(byte b:out)sum+=u(b);out[0x475]=(byte)(u(out[0x475])-sum);
