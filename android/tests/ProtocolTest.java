@@ -64,7 +64,7 @@ public final class ProtocolTest {
             for(int y=0;y<=430;y++)check(Math.abs(v.inverseY(v.y(y))-y)<.001,"viewport touch inverse "+y);
             check(v.body>0&&v.rail>0,"positive viewport segments");
             for(int strip=0;strip<7;strip++){
-                double lo=strip<3?0:-37.5,hi=strip<3?84:24;
+                double lo=strip<3?0:-37.5,hi=strip<3?84:12;
                 float start=v.y(131),end=v.y(331),half=27*v.unit;
                 for(double value=lo;value<=hi;value+=.5){
                     float thumb=v.y(GraphMath.faderY(strip,value));
@@ -75,8 +75,27 @@ public final class ProtocolTest {
                 check(GraphMath.slotStart(end,start,end)==end,"minimum no fill");
             }
         }
-        for(int i=0;i<7;i++){double lo=i<3?0:-37.5,hi=i<3?84:24;check(Math.abs(GraphMath.faderY(i,lo)-331)<.01,"full lower travel");check(Math.abs(GraphMath.faderY(i,hi)-131)<.01,"full upper travel");
+        for(int i=0;i<7;i++){double lo=i<3?0:-37.5,hi=i<3?84:12;check(Math.abs(GraphMath.faderY(i,lo)-331)<.01,"full lower travel");check(Math.abs(GraphMath.faderY(i,hi)-131)<.01,"full upper travel");
             for(double val=lo;val<=hi;val+=.5)check(Math.abs(GraphMath.faderValue(i,GraphMath.faderY(i,val))-val)<.001,"fader inverse");}
+        for(int i=3;i<7;i++){
+            byte[] gainMem=new byte[MEMORY]; int off=State.VOLUME_OFF[i];
+            gainMem[off]=75;gainMem[off+2]=98;
+            byte[] packet=State.setVolume(gainMem,i,24);
+            check(State.volume(gainMem,i)==12&&u(packet[4])==99,"native +12 output ceiling "+i);
+            check(u(gainMem[off+2])==(i<5?99:98),"stereo sibling limited, mono untouched");
+            packet=State.setVolume(gainMem,i,-100);
+            check(State.volume(gainMem,i)==-37.5&&u(packet[4])==0,"native lower endpoint");
+        }
+        int[] idx={0,0,0,1,1,1,1,2,2},mask={96,96,128,1,4,16,64,1,2};
+        for(int i=0;i<9;i++){
+            byte[] mem=new byte[MEMORY];mem[0x27d]=(byte)0xfd;mem[0x27e]=(byte)0xff;mem[0x27f]=3;
+            byte[] original=mem.clone();
+            check(!State.eqBypassed(mem,i),"initial active "+i);
+            byte[] packet=State.bypass(mem,i);
+            check(State.eqBypassed(mem,i),"bypass active "+i);
+            check(u(packet[4+idx[i]])==(u(original[0x27d+idx[i]])&~mask[i]),"native active-low mask");
+            State.bypass(mem,i);check(!State.eqBypassed(mem,i)&&Arrays.equals(original,mem),"toggle restores exact shared bits");
+        }
         check(Math.abs(GraphMath.delayMetres(50)-17.15)<.0001,"50 ms equivalent path");
         check(GraphMath.delayMetres(0)==0,"zero delay path");
         check(Math.abs(GraphMath.crossover(2,true,1000,1000)+3.0103)<.001,"BW12 cutoff");

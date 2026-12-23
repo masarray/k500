@@ -57,13 +57,14 @@ final class PanelView extends View implements Scene.Overlay {
         texts.clear();dys.clear();dxs.clear();widths.clear();hidden.clear();
         boolean now=online();int generation=a.session.editorGeneration();if(now!=lastOnline||generation!=lastEditorGeneration){Arrays.fill(compare,null);lastOnline=now;lastEditorGeneration=generation;if(gestureGeneration!=generation){drag=-1;primary=secondary=-1;if(editor!=null)editor.cancel();}}
         m=a.session.state();
-        if(screen==0&&m!=null){for(int i=0;i<7;i++){
+        if(screen==0&&m!=null){for(int i=0;i<4;i++){String scaleId="197:"+(6261+i*31);put(scaleId,"+12");widths.put(scaleId,22f);}for(int i=0;i<7;i++){
             double v=State.volume(m,i);put(mixValues[i],i<3?Integer.toString((int)v):db(v));Scene.Node cap=root.byId(mixCaps[i]);
             if(cap!=null){float center=GraphMath.faderY(i,v);shift(mixCaps[i],center-cap.h/2-cap.ay());}
         }}
         if(screen==1&&m!=null){
             put("197:6397","‹  "+State.EQ_COUNTS[eqSection]+"-BAND EQUALIZER · "+State.EQ_NAMES[eqSection]);
-            put("197:6398",online()?"K500 RESPONSE":"PRESET RESPONSE");
+            put("197:6398",State.eqBypassed(m,eqSection)?"EQ BYPASSED":online()?"K500 RESPONSE":"PRESET RESPONSE");
+            hidden.add("197:6495"); // Replace the static Figma key with state-bound hardware key.
             int t=State.type(m,eqSection,band);put("197:6482","BAND "+(band+1)+" · "+(t==16?"LOW SHELF":t==32?"HIGH SHELF":"BELL"));
             put("197:6485",hz(State.hz(m,eqSection,band)));put("197:6488",db(State.gain(m,eqSection,band)/10.0));put("197:6491",String.format(Locale.US,"%.2f",State.q(m,eqSection,band)/10.0));
             for(int j=0;j<7;j++){
@@ -190,7 +191,7 @@ final class PanelView extends View implements Scene.Overlay {
         int save=canvas.save();canvas.translate(0,viewport.headEnd);canvas.scale(viewport.sx,viewport.body);canvas.translate(0,-Viewport.TOP);
         if(editor!=null){editor.draw(canvas,viewport);canvas.restoreToCount(save);return;}
         scene.renderZone(canvas,root,this,Viewport.TOP,Viewport.BOTTOM,viewport.unit/viewport.sx,viewport.unit/viewport.body);
-        if(screen==1&&m!=null){drawEq(canvas);drawEqInspector(canvas);}
+        if(screen==1&&m!=null){drawEq(canvas);drawEqInspector(canvas);boolean bypass=State.eqBypassed(m,eqSection);drawHardwareKey(canvas,823,257,92,44,bypass?"BYPASSED":"BYPASS",bypass,0xffee934c);}
         if(m!=null&&screen==7){
             for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
             if(online())drawText(canvas,read(0x8c)==1?"MID / TREBLE · PRESET ONLY · TAP FOR EQ":"VR ON · SYSTEM TO ENABLE SOFTWARE BASS",734,387,8,0xff9ab2bb);
@@ -273,7 +274,7 @@ final class PanelView extends View implements Scene.Overlay {
         c.drawText(text,x,y-(p.ascent()+p.descent())/2,p);c.restoreToCount(save);
     }
     private void drawEq(Canvas c){
-        int count=State.EQ_COUNTS[eqSection];
+        int count=State.EQ_COUNTS[eqSection]; boolean bypass=State.eqBypassed(m,eqSection);
         p.setStyle(Paint.Style.FILL);p.setColor(0xff0a1115);c.drawRect(42,90,697,321,p);
         for(int hz:new int[]{20,50,100,200,500,1000,2000,5000,10000,20000}){
             float x=42+655*logNorm(hz);p.setColor(0xff202b33);p.setStrokeWidth(.65f);c.drawLine(x,90,x,321,p);
@@ -291,8 +292,8 @@ final class PanelView extends View implements Scene.Overlay {
                 double[] co=biquad(hz,q/10.0,gain/10.0,type);
                 for(int i=0;i<work.length;i++)work[i]=(float)response(co,ResponsePaint.frequency(i));
             }
-            for(int i=0;i<work.length;i++)total[i]+=work[i];
-            responsePaint.area(c,work,42,90,697,321,205.5f,231/48f,colors[b],b==band?160:69);
+            if(!bypass)for(int i=0;i<work.length;i++)total[i]+=work[i];
+            responsePaint.area(c,work,42,90,697,321,205.5f,231/48f,colors[b],bypass?22:b==band?160:69);
         }
         for(int filter=0;filter<2;filter++){boolean hp=filter==0;int type=eqFilter(hp),cutoff=eqCutoff(hp);
             if(type<=0||type>7)continue;
@@ -310,6 +311,7 @@ final class PanelView extends View implements Scene.Overlay {
             p.setColor(colors[b]);c.drawRect(left,358,left+w-4,359,p);drawText(c,"B"+(b+1)+" "+hz(State.hz(m,eqSection,b)),left+(w-4)/2,371,10,colors[b]);drawText(c,db(State.gain(m,eqSection,b)/10.0),left+(w-4)/2,389,10,0xffdce4e6);
         }
         drawXoHandle(c,true);drawXoHandle(c,false);
+        if(bypass)drawText(c,"PEQ BYPASSED",369,108,11,0xffffbb82);
     }
     private void outputBox(Canvas c,float l,float t,float r,float b,int color){p.setShader(null);p.setStyle(Paint.Style.FILL);p.setColor(color);c.drawRoundRect(l,t,r,b,4,4,p);}
     private int zoneColor(){return new int[]{0xffff9253,0xff58dced,0xffee8fb7,0xfff4d959}[zone];}
@@ -465,7 +467,7 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==4){
             if(x<260&&y>=99&&y<385){zone=clamp((int)((y-99)/72),0,3);invalidate();return;}
             if(y>=351&&y<=390&&x>=282&&x<=914){outputDetail(clamp((int)((x-282)/158),0,3));return;}
-            if(y>=94&&y<=132&&x>=282&&x<=448){scalar(State.EQ_NAMES[zone+3]+" · LEVEL",param("LEVEL","0.5dB",-75,48,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
+            if(y>=94&&y<=132&&x>=282&&x<=448){scalar(State.EQ_NAMES[zone+3]+" · LEVEL",param("LEVEL","0.5dB",State.OUTPUT_MIN_HALF_DB,State.OUTPUT_MAX_HALF_DB,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
             if(y>=94&&y<=132&&x>=458&&x<800){if(zone<2||x<624)delay(x<624?0:1);return;}
             if(y>=94&&y<=132&&x>=816)a.message("Output EQ link is not a verified K500 command");
         }

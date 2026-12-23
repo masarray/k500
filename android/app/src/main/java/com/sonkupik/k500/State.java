@@ -57,13 +57,14 @@ final class State {
         return frame(5,Math.min(clamp(u(m[1]),0,84),max),u(m[0xa]),max,u(m[0xe]),u(m[0x1b]),0,u(m[0xc]),u(m[0xd]),u(m[0xf]),u(m[0x10]),u(m[0x11]),u(m[0x12]),0);
     }
     static byte[] effect(byte[]m){return frame(9,u(m[2]),u(m[0x15]));}
+    static final int OUTPUT_MIN_HALF_DB=-75,OUTPUT_MAX_HALF_DB=24,OUTPUT_ZERO_RAW=75,OUTPUT_MAX_RAW=OUTPUT_ZERO_RAW+OUTPUT_MAX_HALF_DB;
     static byte[] setVolume(byte[]m,int strip,double value){
         if(strip<0||strip>6)throw new IllegalArgumentException();
         if(strip<3){int ceiling=strip==0?u(m[4]):strip==1?u(m[0xb]):84;m[strip]=(byte)clamp((int)Math.round(value),0,Math.min(ceiling,84));return strip==0?music(m):strip==1?mic(m):effect(m);}
-        int off=VOLUME_OFF[strip];int raw=clamp((int)Math.round(value*2+75),0,123);
-        int delta=raw-u(m[off]);
+        int off=VOLUME_OFF[strip];int raw=clamp((int)Math.round(value*2),OUTPUT_MIN_HALF_DB,OUTPUT_MAX_HALF_DB)+OUTPUT_ZERO_RAW;
+        int delta=raw-clamp(u(m[off]),0,OUTPUT_MAX_RAW);
         m[off]=(byte)raw;
-        if(strip<5)m[off+2]=(byte)clamp(u(m[off+2])+delta,0,123);
+        if(strip<5)m[off+2]=(byte)clamp(clamp(u(m[off+2]),0,OUTPUT_MAX_RAW)+delta,0,OUTPUT_MAX_RAW);
         return output(m,strip-3);
     }
     static double volume(byte[]m,int strip){return strip<3?u(m[strip]):(u(m[VOLUME_OFF[strip]])-75)/2.0;}
@@ -94,9 +95,11 @@ final class State {
         int p=eqOffset(s,b);hz=clamp(hz,20,20000);q=clamp(q,1,250);gain=clamp(gain,-240,240);int t=type(m,s,b);
         byte[] f=eq(EQ_IDS[s],b,hz,q,t,gain);put16(m,p,hz);m[p+2]=(byte)q;m[p+3]=(byte)(t|(gain<0?128:0));m[p+4]=(byte)Math.abs(gain);return f;
     }
+    private static final int[] BYPASS_INDEX={0,0,0,1,1,1,1,2,2},BYPASS_MASK={0x60,0x60,0x80,1,4,16,64,1,2};
+    // Native active-low EQ enable bits; MIC A and B intentionally share the mask.
+    static boolean eqBypassed(byte[]m,int s){int mask=BYPASS_MASK[s];return (u(m[0x27d+BYPASS_INDEX[s]])&mask)!=mask;}
     static byte[] bypass(byte[]m,int s){
-        int[] bi={0,0,0,1,1,1,1,2,2},mask={0x60,0x60,0x80,1,4,16,64,1,2};
-        int p=0x27d+bi[s];m[p]=(byte)((u(m[p])&mask[s])==mask[s]?u(m[p])&~mask[s]:u(m[p])|mask[s]);
+        int p=0x27d+BYPASS_INDEX[s],mask=BYPASS_MASK[s];m[p]=(byte)(eqBypassed(m,s)?u(m[p])|mask:u(m[p])&~mask);
         return frame(0x0f,0x40,u(m[0x27d]),u(m[0x27e]),u(m[0x27f]),2);
     }
     static int[] fileEq={0xf0,0x150,0x1b0,0x1f8,0x240,0x288,0x2c0,0x2f8,0x330,0x368,0x3a0,0x3d8,0x410};

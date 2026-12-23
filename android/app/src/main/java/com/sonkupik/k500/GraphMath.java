@@ -9,11 +9,11 @@ final class GraphMath {
     static int frequency(float position){return (int)Math.round(20*Math.pow(1000,clamp(position,0,1)));}
     static float faderY(int strip,double value){
         if(strip<3)return 331-(float)clamp((float)value,0,84)*200/84;
-        return value>=0?198-(float)clamp((float)value,0,24)*67/24:198-(float)clamp((float)value,-37.5f,0)*133/37.5f;
+        return value>=0?198-(float)clamp((float)value,0,State.OUTPUT_MAX_HALF_DB/2f)*67/(State.OUTPUT_MAX_HALF_DB/2f):198-(float)clamp((float)value,-37.5f,0)*133/37.5f;
     }
     static double faderValue(int strip,float y){
         if(strip<3)return clamp((331-y)*84/200,0,84);
-        return y<=198?clamp((198-y)*24/67,0,24):clamp((198-y)*37.5f/133,-37.5f,0);
+        return y<=198?clamp((198-y)*(State.OUTPUT_MAX_HALF_DB/2f)/67,0,State.OUTPUT_MAX_HALF_DB/2f):clamp((198-y)*37.5f/133,-37.5f,0);
     }
     static double compressor(double input,double threshold,double ratio){
         ratio=Math.max(1,ratio);double knee=4;
