@@ -17,7 +17,40 @@ final class State {
     static void putFile16(byte[]m,int f,int v){put16(m,fileOff(f),v);}
     static byte[] music(byte[]m){
         int max=clamp(u(m[4]),0,84);
-        return frame(2,Math.min(clamp(u(m[0]),0,84),max),u(m[3]),max,u(m[6]),u(m[0x16]),u(m[0x17]),u(m[0x18]),u(m[0x19]),u(m[0x1a]),u(m[9]),u(m[5]),0);
+        return frame(2,Math.min(clamp(u(m[0]),0,84),max),u(m[3]),max,u(m[6]),u(m[0x16]),u(m[0x17]),u(m[0x18]),u(m[0x19]),u(m[0x1a]),u(m[9]),u(m[5]));
+    }
+    // Native Android 3.20 CMD 02 has no desktop compatibility tail.
+    // Vendor PARAM2 ordinal layout: 143 byte scalars, then 44 LE16 scalars.
+    static int toneRaw(byte[] m,int row){
+        if(row==0)return u(m[5]);
+        if(row<1||row>4)throw new IllegalArgumentException("tone row");
+        return u16(m,0xdf+2*(row-1));
+    }
+    static boolean toneValid(int row,int raw){
+        return row==0?raw>=0&&raw<=41:row==3?raw>=80&&raw<=8000:row>=1&&row<=4&&raw>=0&&raw<=240;
+    }
+    static float tonePosition(int row,int raw){
+        if(row==3)return GraphMath.clamp((float)(Math.log(Math.max(80,raw)/80.0)/Math.log(100)),0,1);
+        return GraphMath.clamp(raw/(row==0?41f:240f),0,1);
+    }
+    static int toneAt(int row,float position){
+        float t=GraphMath.clamp(position,0,1);
+        if(row==3)return clamp((int)Math.round(8*Math.pow(100,t))*10,80,8000);
+        return Math.round(t*(row==0?41:240));
+    }
+    static byte[] setGate(byte[] m,int raw){
+        if(!toneValid(0,raw))throw new IllegalArgumentException("gate");
+        m[5]=(byte)raw;return music(m);
+    }
+    static byte[] setBass(byte[] m,int raw){
+        if(!toneValid(1,raw))throw new IllegalArgumentException("bass");
+        put16(m,0xdf,raw);return frame(0x0c,2,0,raw&255,raw>>8,9);
+    }
+    // These fields are confirmed in the native preset/READ layout, but no
+    // immediate WRITE selector is verified. Only the local editor may mutate them.
+    static void setLocalTone(byte[] m,int row,int raw){
+        if(row<2||row>4||!toneValid(row,raw))throw new IllegalArgumentException("local tone");
+        put16(m,0xdf+2*(row-1),raw);
     }
     static byte[] mic(byte[]m){
         int max=clamp(u(m[0xb]),0,84);

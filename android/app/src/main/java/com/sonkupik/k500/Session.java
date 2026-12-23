@@ -110,6 +110,9 @@ final class Session implements BleTransport.Listener {
         if(immediate){if(debounce!=null)h.removeCallbacks(debounce);debounce=null;drain();}
         else if(debounce==null){debounce=()->{debounce=null;drain();};h.postDelayed(debounce,32);}
     }
+    void editLocalTone(int row,int value){
+        if(workspace.editLocal(m->State.setLocalTone(m,row,value)))ui.changed();
+    }
     void finishEdits(){if(debounce!=null)h.removeCallbacks(debounce);debounce=null;drain();}
     private void drain(){
         if(!live||busy||exchange!=null)return;

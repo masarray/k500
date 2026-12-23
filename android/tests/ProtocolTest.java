@@ -42,7 +42,21 @@ public final class ProtocolTest {
         for(int k=1;k<r.length;k++){Parser p=new Parser();check(p.feed(Arrays.copyOf(r,k)).isEmpty(),"partial "+k);List<Reply> got=p.feed(Arrays.copyOfRange(r,k,r.length));check(got.size()==1&&Arrays.equals(got.get(0).data,data),"split "+k);}
         Parser parser=new Parser();byte[] corrupt=response(0xe3,new byte[]{5});corrupt[corrupt.length-1]^=1;
         check(parser.feed(corrupt).isEmpty(),"corrupt ignored");check(parser.feed(r).size()==1,"resync");
-        byte[] m=new byte[MEMORY];m[4]=84;m[0xb]=84;m[3]=25;m[9]=7;m[0x16]=9;m[0x17]=9;m[0x18]=9;m[0x19]=8;m[0x1a]=8;m[6]=2;m[5]=21;expect(State.setVolume(m,0,25),"AA 0D 02 19 19 54 02 09 09 09 08 08 07 15 00 22");
+        byte[] m=new byte[MEMORY];m[4]=84;m[0xb]=84;m[3]=25;m[9]=7;m[0x16]=9;m[0x17]=9;m[0x18]=9;m[0x19]=8;m[0x1a]=8;m[6]=2;m[5]=21;expect(State.setVolume(m,0,25),"AA 0C 02 19 19 54 02 09 09 09 08 08 07 15 23");
+        // Manufacturer Android 3.20 DoTx(2): gate is the last payload byte.
+        byte[] beforeGate=m.clone();
+        expect(State.setGate(m,0),"AA 0C 02 19 19 54 02 09 09 09 08 08 07 00 38");
+        expect(State.setGate(m,1),"AA 0C 02 19 19 54 02 09 09 09 08 08 07 01 37");
+        expect(State.setGate(m,41),"AA 0C 02 19 19 54 02 09 09 09 08 08 07 29 0F");
+        beforeGate[5]=41;check(Arrays.equals(beforeGate,m),"gate changes only offset 5");
+        expect(State.setBass(m,120),"AA 06 0C 02 00 78 00 09 6B");
+        expect(State.setBass(m,240),"AA 06 0C 02 00 F0 00 09 F3");
+        expect(State.setBass(m,0),"AA 06 0C 02 00 00 00 09 E3");
+        for(int row=0;row<5;row++){
+            int min=row==3?80:0,max=row==0?41:row==3?8000:240;
+            check(State.toneAt(row,0)==min&&State.toneAt(row,1)==max,"tone endpoints "+row);
+            for(int v=min;v<=max;v+=row==3?10:1)check(State.toneAt(row,State.tonePosition(row,v))==v,"tone slider inverse "+row+" "+v);
+        }
         for(float[] size:new float[][]{{932,430},{1600,900},{2400,1080},{1280,800},{1920,1080},{1024,768}}){
             Viewport v=new Viewport(size[0],size[1]);
             check(Math.abs(v.y(430)-size[1])<.001&&v.y(0)==0,"viewport covers full height");
@@ -88,10 +102,19 @@ public final class ProtocolTest {
                 check(!w.synced()&&Arrays.equals(b,w.exportPreview()),"editable initial preview round trip");
                 w.edit(zm->State.setVolume(zm,2,46));check(State.volume(w.state(),2)==46,"offline fader");
                 w.edit(zm->State.setEq(zm,2,0,750,15,-24));check(State.hz(w.state(),2,0)==750&&State.gain(w.state(),2,0)==-24,"offline EQ");
+                byte[] toneBefore=w.state().clone();
+                check(w.editLocal(zm->State.setLocalTone(zm,2,80)),"local mid");
+                check(w.editLocal(zm->State.setLocalTone(zm,3,2300)),"local mid frequency");
+                check(w.editLocal(zm->State.setLocalTone(zm,4,175)),"local treble");
+                check(State.toneRaw(w.state(),2)==80&&State.toneRaw(w.state(),3)==2300&&State.toneRaw(w.state(),4)==175,"tone readback");
+                put16(toneBefore,0xe1,80);put16(toneBefore,0xe3,2300);put16(toneBefore,0xe5,175);
+                check(Arrays.equals(toneBefore,w.state()),"only intended native fields change");
                 byte[] edited=w.exportPreview();check(Arrays.equals(State.slot(edited),Arrays.copyOf(w.state(),SLOT)),"edited preset round trip");
                 byte[] local=w.state();w.detach();check(w.state()==local&&!w.synced(),"connecting retains editor");
                 w.edit(zm->State.setVolume(zm,2,58));check(State.volume(w.state(),2)==58,"editing during connect");
                 w.adopt(State.preview(b));check(w.synced()&&Arrays.equals(w.state(),State.preview(b)),"device wins, no offline replay");
+                byte[] live=w.state().clone();
+                check(!w.editLocal(zm->State.setLocalTone(zm,2,180))&&Arrays.equals(live,w.state()),"unverified live WRITE forbidden");
                 w.edit(zm->State.setVolume(zm,2,60));check(State.volume(w.state(),2)==60,"live edit");
                 w.detach();check(!w.synced()&&State.volume(w.state(),2)==60,"disconnect retains last local state");
                 w.edit(zm->State.setVolume(zm,2,12));check(State.volume(w.state(),2)==12,"editing after disconnect");

@@ -42,6 +42,17 @@ final class PanelView extends View implements Scene.Overlay {
         ratio=Math.max(0,Math.min(1,ratio));put(value,t);Scene.Node n=root.byId(fill),h=root.byId(thumb);
         if(n!=null&&h!=null){float w=maxWidth*ratio;widths.put(fill,w);dxs.put(thumb,n.ax()+w-h.w/2-h.ax());}
     }
+    private boolean toneEditable(int row){return row==0||!online()||row==1&&read(0x8c)==1;}
+    private String toneValue(int row,int raw){
+        if(!State.toneValid(row,raw))return "—";
+        if(row==0)return raw==0?"OFF":(raw-91)+" dB";
+        if(row==3)return hz(raw);
+        return db((raw-120)/10.0);
+    }
+    private int toneHit(float x,float y){
+        if(x<552||x>918||y<151||y>377)return -1;
+        return clamp((int)((y-151)/45),0,4);
+    }
     private void bindings(){
         texts.clear();dys.clear();dxs.clear();widths.clear();hidden.clear();
         boolean now=online();int generation=a.session.editorGeneration();if(now!=lastOnline||generation!=lastEditorGeneration){Arrays.fill(compare,null);lastOnline=now;lastEditorGeneration=generation;if(gestureGeneration!=generation){drag=-1;primary=secondary=-1;if(editor!=null)editor.cancel();}}
@@ -118,9 +129,11 @@ final class PanelView extends View implements Scene.Overlay {
                 if(cap!=null)shift(cap.id,195+118*(1-(v+12)/24f)-cap.h/2-cap.ay());
             }
             put("198:6772",""+(read(9)-7));
-            slider("198:6777","198:6779","198:6780",read(5)/41f,350,read(5)==0?"OFF":(read(5)-91)+" dB");
-            slider("198:6782","198:6784","198:6785",read(0xdf)/240f,350,db((read(0xdf)-120)/10.0));
-            put("198:6787","—");put("198:6792","—");put("198:6797","—");
+            for(int row=0;row<5;row++){
+                int id=6777+row*5,raw=State.toneRaw(m,row);
+                slider("198:"+id,"198:"+(id+2),"198:"+(id+3),State.tonePosition(row,raw),350,toneValue(row,raw));
+                if(online()&&row>0&&read(0x8c)!=1)put("198:"+id,"VR ON");
+            }
         }
     }
     @Override public String text(Scene.Node n){
@@ -128,7 +141,23 @@ final class PanelView extends View implements Scene.Overlay {
         if(n.t.equals("K500 NOT CONNECTED"))return online()?"K500 · BLUETOOTH LE":a.scanning?"FINDING K500":a.session.busy()?"READING DEVICE":a.session.connected()?"TAP HERE TO SYNC":"LOCAL EDITOR";
         return texts.getOrDefault(n.id,n.t);
     }
-    @Override public float opacity(Scene.Node n){if(n.id.equals("198:6652"))return a.scanning||a.session.connected()||a.session.busy()?1:n.alpha;return n.alpha;}
+    @Override public float opacity(Scene.Node n){
+        if(n.id.equals("198:6652"))return a.scanning||a.session.connected()||a.session.busy()?1:n.alpha;
+        if(screen==7&&online()&&m!=null){
+            // De-emphasize non-interactive track/thumb; keep labels readable.
+            switch(n.id){
+                case "198:6784": case "198:6785":
+                    if(toneEditable(1))break;
+                    return .35f*n.alpha;
+                case "198:6789": case "198:6790":
+                case "198:6794": case "198:6795":
+                case "198:6799": case "198:6800":
+                    return .35f*n.alpha;
+                default: break;
+            }
+        }
+        return n.alpha;
+    }
     @Override public int foreground(Scene.Node n){
         if(screen==1&&(n.id.equals("197:6482")||n.id.equals("197:6485")||n.id.equals("197:6488")||n.id.equals("197:6491")))return colors[band];
         return n.fg;
@@ -162,7 +191,10 @@ final class PanelView extends View implements Scene.Overlay {
         if(editor!=null){editor.draw(canvas,viewport);canvas.restoreToCount(save);return;}
         scene.renderZone(canvas,root,this,Viewport.TOP,Viewport.BOTTOM,viewport.unit/viewport.sx,viewport.unit/viewport.body);
         if(screen==1&&m!=null){drawEq(canvas);drawEqInspector(canvas);}
-        if(m!=null&&screen==7)for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
+        if(m!=null&&screen==7){
+            for(int i=0;i<6;i++)drawHardwareKey(canvas,20+i*85,105,72,36,new String[]{"INPUT 1","INPUT 2","BT","USB DRIVE","OPTICAL","USB AUDIO"}[i],read(6)==i,0xff4ba7ff);
+            if(online())drawText(canvas,read(0x8c)==1?"MID / TREBLE · PRESET ONLY · TAP FOR EQ":"VR ON · SYSTEM TO ENABLE SOFTWARE BASS",734,387,8,0xff9ab2bb);
+        }
         if(m!=null&&screen==2){drawMicPreviews(canvas);drawHardwareKey(canvas,19,167,110,46,"MIC A",mic==0,0xff48e79e);drawHardwareKey(canvas,134,167,110,46,"MIC B",mic==1,0xff48e79e);}
         if(m!=null&&screen==4){for(int i=0;i<4;i++)drawHardwareKey(canvas,176,109+i*72,64,40,"EDIT",zone==i,0xffff9253);drawOutput(canvas);}
         if((screen==5||screen==8)&&(a.session.connected()?a.session.slot():a.session.hasPreview()?a.localSlot:0)>0){int i=(a.session.connected()?a.session.slot():a.localSlot)-1;float x=18+(i%2)*140,y=109+(i/2)*51;p.setColor(0xff4ed5c7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);canvas.drawRoundRect(x+1,y+1,x+136,y+46,4,4,p);p.setStyle(Paint.Style.FILL);}
@@ -472,7 +504,9 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==7){
             if(y>=105&&y<=141&&x<520){int i=clamp((int)((x-20)/85),0,5);edit("music",b->{b[6]=(byte)i;return State.music(b);},true);return;}
             if(y>=98&&y<144&&x>550){int dir=x<650?-1:x>825?1:0;if(dir!=0)edit("music",b->{b[9]=(byte)clamp(u(b[9])+dir,0,14);return State.music(b);},true);return;}
-            if(x>550&&y>=247)a.message("This tone parameter is read-only until verified command mapping is available");
+            int row=toneHit(x,y);
+            if(row>=2&&online()){eqPage(2);return;}
+            if(row==1&&online()&&!toneEditable(1)){page(6);return;}
         }
     }
     private int identifyDrag(float x,float y){
@@ -491,7 +525,7 @@ final class PanelView extends View implements Scene.Overlay {
             boolean hp=y<XT?dh<=dl:Math.abs(x-outputX(true))<=Math.abs(x-outputX(false));
             if(y<XT?Math.min(dh,dl)>42:Math.min(Math.abs(x-outputX(true)),Math.abs(x-outputX(false)))>24*viewport.unit/viewport.sx)return -1;return hp?40:41;
         }
-        if(screen==7){if(y>=188&&y<=322&&x>=34&&x<=510){int i=clamp((int)((x-20)/85),0,5);return 60+i;}if(x>=559&&x<=909&&y>=174&&y<=194)return 70;if(x>=559&&x<=909&&y>=219&&y<=242)return 71;}
+        if(screen==7){if(y>=188&&y<=322&&x>=34&&x<=510){int i=clamp((int)((x-20)/85),0,5);return 60+i;}int row=toneHit(x,y);if(row>=0&&toneEditable(row))return 70+row;}
         return -1;
     }
     private void drag(float x,float y,boolean end){
@@ -511,8 +545,13 @@ final class PanelView extends View implements Scene.Overlay {
             if(m!=null&&f!=f16(xoField(section,hp)))crossover(section,hp,f,read(xoType(section,hp)),end);return;
         }
         if(drag>=60&&drag<66){int i=Math.min(drag-60,4),v=clamp(Math.round((313-y)/118*24),0,24);edit("music",b->{b[0x16+i]=(byte)v;return State.music(b);},end);return;}
-        if(drag==70){int v=clamp(Math.round((x-559)/350*41),0,41);edit("music",b->{b[5]=(byte)v;return State.music(b);},end);}
-        if(drag==71){int v=clamp(Math.round((x-559)/350*240),0,240);edit("bass",b->{b[0xdf]=(byte)v;return frame(0x0c,2,0,v&255,v>>8,9);},end);}
+        if(drag>=70&&drag<=74&&m!=null){
+            int row=drag-70,v=State.toneAt(row,(x-559)/350f);
+            if(!toneEditable(row)||State.toneRaw(m,row)==v)return;
+            if(row==0)edit("music",b->State.setGate(b,v),end);
+            else if(row==1)edit("bass",b->State.setBass(b,v),end);
+            else {a.session.editLocalTone(row,v);m=a.session.state();}
+        }
     }
     private void beginAxes(float x,float y,long t){
         float ax=x,ay=y,lx=-1000,hx=2000,ly=-1000,hy=2000;
@@ -524,7 +563,7 @@ final class PanelView extends View implements Scene.Overlay {
         else if(drag==20||drag==21){ax=20+224*read(drag==20?0xb:0xa)/84f;lx=20;hx=244;}
         else if(drag>=30&&drag<38){int i=drag-30;float[] v={file(0x74)/100f,file(0x76)/100f,(f16(0xc8)-500)/4500f,f16(0xca)/100f,file(0x7b)/100f,file(0x7c)/10f,f16(0xcc)/1000f,file(0x81)/100f};lx=(i>=4?462:0)+(i%2==0?21:242);hx=lx+204;ax=lx+204*v[i];}
         else if(drag>=60&&drag<66){ay=313-118*read(0x16+Math.min(drag-60,4))/24f;ly=195;hy=313;}
-        else if(drag==70||drag==71){lx=559;hx=909;ax=lx+350*(drag==70?read(5)/41f:read(0xdf)/240f);}
+        else if(drag>=70&&drag<=74){lx=559;hx=909;ax=lx+350*State.tonePosition(drag-70,State.toneRaw(m,drag-70));}
         touchX.begin(x,ax,viewport.sx/viewport.unit,lx,hx,t);
         touchY.begin(y,ay,viewport.body/viewport.unit,ly,hy,t);
     }

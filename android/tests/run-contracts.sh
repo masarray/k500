@@ -45,3 +45,16 @@ assert 'getWindow().getInsetsController()' not in activity
 assert 'if(has)immersive();' in activity and 'super.onAttachedToWindow();immersive();' in activity
 print('Immersive startup lifecycle: attached decor only, focus recovery, no premature window controller')
 PY
+PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" <<'PY'
+import pathlib,sys,json
+root=pathlib.Path(sys.argv[1]);src=root/'android/app/src/main'
+scene=json.loads((src/'assets/scenes/198_6682.json').read_text());tone=next(n for n in scene['k'] if n['id']=='198:6764')
+for row in range(5):
+    id=6777+row*5
+    value,track,thumb=[next(n for n in tone['k'] if n['id']=='198:'+str(i)) for i in (id,id+2,id+3)]
+    assert tone['x']+track['x']==559 and track['w']<=350
+    y=tone['y']+track['y']+track['h']/2
+    assert int((y-151)/45)==row and 151<=y<=377
+    assert value['y']+26==track['y'] and thumb['y']+5==track['y']
+print('Music Tone: all five slider tracks align with row hitboxes')
+PY

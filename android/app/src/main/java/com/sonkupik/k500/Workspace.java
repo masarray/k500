@@ -21,6 +21,11 @@ final class Workspace {
     boolean synced(){return synchronizedDevice;}
     boolean hasPreview(){return donor!=null;}
     byte[] state(){return memory;}
+    // Local-only preset fields must never enter the live command pipeline.
+    boolean editLocal(java.util.function.Consumer<byte[]> change) {
+        if(memory==null||synchronizedDevice)return false;
+        byte[] next=memory.clone();change.accept(next);memory=next;return true;
+    }
     byte[] edit(Function<byte[],byte[]> command) {
         if(memory==null)return null;
         byte[] next=memory.clone();
