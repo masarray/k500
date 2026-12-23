@@ -24,6 +24,7 @@ final class PanelView extends View implements Scene.Overlay {
     private final PrecisionTouch touchX=new PrecisionTouch(),touchY=new PrecisionTouch(),touchQ=new PrecisionTouch();
     private final ResponsePaint responsePaint=new ResponsePaint();
     private final OutputProfile.Curves outputCurves=new OutputProfile.Curves();
+    private final CrossoverSafety crossoverSafety=new CrossoverSafety();
     private String sectionName(int section){return section>=3&&section<=6?a.outputName(m,section-3):State.EQ_NAMES[section];}
     private final float[][] eqCurves=new float[12][181];
     private final int[][] curveKeys=new int[12][4];
@@ -371,7 +372,10 @@ final class PanelView extends View implements Scene.Overlay {
         for(int d=0;d>=-60;d-=12){float y=XT-d*(XB-XT)/60;p.setColor(d==0?0xff46636d:0xff29363c);p.setStrokeWidth(.7f);c.drawLine(XL,y,XR,y,p);drawText(c,""+d,294,y,9,0xff95aab0);}
         for(int z=0;z<4;z++)if(z!=zone&&OutputProfile.showCurve(dlmsMode,zone,z))responsePaint.outputCurve(c,XL,XT,XR,XB,outputCurves.get(m,z),OutputProfile.COLORS[z],false);
         responsePaint.outputCurve(c,XL,XT,XR,XB,outputCurves.get(m,zone),accent,true);outputCutoff(c,true);outputCutoff(c,false);
-        drawText(c,"Drag selected HP / LP",535,334,10,0xff95aab0);
+        if(dlmsMode&&OutputProfile.pro(m)){
+            CrossoverSafety.Report estimate=crossoverSafety.analyze(m);
+            drawOutputText(c,estimate.message(),322,335,9,estimate.notable()?0xffffb37d:0xff9dcec7,Paint.Align.LEFT,412);
+        }else drawText(c,"Drag selected HP / LP",535,334,10,0xff95aab0);
         if(dlmsMode&&OutputProfile.pro(m)&&a.session.hasPreview()&&!online())drawOutputControl(c,748,320,902,344,"LINK EDGES · PREVIEW",linkPreview);
         String[] keys={"EQ","COMP","ROUTING","FILTERS"};
         for(int i=0;i<4;i++)drawHardwareKey(c,282+i*158,351,148,38,keys[i],false,accent);

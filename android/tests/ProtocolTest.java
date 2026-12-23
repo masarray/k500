@@ -153,11 +153,20 @@ public final class ProtocolTest {
             check((OutputProfile.strokeColor(color,false)>>>24)==76,"other crossover stroke transparent");
         }
         check(OutputProfile.ACTIVE_FILL_ALPHA>OutputProfile.INACTIVE_FILL_ALPHA,"active fill emphasized");
+        // A 4-way set of independent LR24 bandpasses is not a phase-compensated
+        // LR crossover tree. Regression exposes (never hides) the nominal dip.
+        CrossoverSafety safety=new CrossoverSafety();
         if(args.length>1){
             int[][] edges={{35,90,250,2500},{40,100,300,3000},{45,110,350,4000}};
             for(int i=0;i<OutputProfile.PRESETS.length;i++){
                 byte[] donor=Files.readAllBytes(Paths.get(args[1],OutputProfile.PRESETS[i]));
                 byte[] mPro=State.preview(donor);check(OutputProfile.pro(mPro),"PRO native name");
+                CrossoverSafety.Report estimate=safety.analyze(mPro);
+                check(estimate.matched&&estimate.lr24,"PRO adjacent LR24 electrical edge match");
+                check(estimate.dipDb<-5&&estimate.dipDb>-11,"multi-way nominal phase dip must be disclosed");
+                check(estimate.peakDb<0.5,"PRO electrical nominal peak check");
+                check(estimate.notable()&&estimate.message().contains("NOT CALIBRATED"),"never label template speaker safe");
+                check(safety.analyze(mPro)==estimate,"summation cache reuses immutable result");
                 OutputProfile.Curves curves=new OutputProfile.Curves();
                 for(int zoneIdx=0;zoneIdx<4;zoneIdx++){
                     int h=edges[i][3-zoneIdx],l=zoneIdx==0?20000:edges[i][4-zoneIdx];
@@ -168,6 +177,7 @@ public final class ProtocolTest {
                     check(u(mPro[OutputProfile.typeOffset(zoneIdx,true)])==7&&u(mPro[OutputProfile.typeOffset(zoneIdx,false)])==7,"LR24 active types");
                     State.putFile16(mPro,OutputProfile.cutoffField(zoneIdx,true),h+1);
                     check(curve==curves.get(mPro,zoneIdx)&&!Arrays.equals(before,curve),"response invalidation");
+                    check(safety.analyze(mPro)!=estimate,"summation invalidates on filter movement");
                 }
                 byte[] linked=State.preview(donor);
                 check(OutputProfile.linkEdge(linked,1,true,edges[i][2]+20),"adjacent preview link");

@@ -32,3 +32,24 @@ curve painted last as an opaque luminous stroke and the others translucent.
 The crossover dropdown appears only in DLMS, next to ALL OUTPUTS.
 The mode is a persistent local display preference; it never writes DSP
 settings. Selecting a template is explicit and remains a preview until sent.
+
+## 0.14 summation engineering audit
+The three PRO4 MUSIC templates have matching LR24 electrical cutoffs, but that
+is **not** proof of correct four-way summation. Independent high/low cascades
+lack the phase equalization/allpass branches often required for multiway
+Linkwitz-Riley systems (see Electro-Voice ISP-100 crossover documentation).
+
+The Android electrical estimator evaluates each output as two analog LR24
+Butterworth-second-order cascades with complex phase, combines all four at
+equal normalized levels, and caches the result until any cutoff or type changes.
+It checks matched internal edges and nominal summed magnitude only; it is NOT a
+measurement of the K500 firmware transfer, output polarity, gain, acoustic
+response, delay or loudspeaker protection. The display explicitly reads
+`NOT CALIBRATED`; the upload confirmation carries the same qualification.
+Synthetic contract tests require deep dip recognition in the three legacy PRO
+starter templates (roughly -7.2, -6.8, -6.6 dB near SUB/LOW).
+
+The templates deliberately remain unmodified pending device-specific verified
+allpass/phase capability and speaker measurements. Do **not** claim a safe/flat
+4-way crossover or auto-compensate by boosting EQ at the dip; such compensation
+would increase driver stress without fixing phase. Keep KTV mode unchanged.
