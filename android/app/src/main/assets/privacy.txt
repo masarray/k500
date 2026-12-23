@@ -1,0 +1,7 @@
+SonKuPik K500 is an independent remote editor for compatible K500 hardware. It has no account, advertising, analytics, microphone recording or internet permission.
+
+Bluetooth permissions allow discovery, connection and control of your nearby K500. Android 9–11 requires location permission for BLE discovery; the app does not request GPS coordinates or derive location. The last connected device address is stored privately on the phone for automatic reconnection; Disconnect clears it. Preset files selected or saved by you are processed locally and transmitted to your K500 only when you explicitly send them.
+
+The app does not send personal data to SonKuPik or third parties. Clear app storage or uninstall to remove private app data; preset files saved outside the app remain under your control.
+
+Privacy and support: https://github.com/masarray/k500/issues
