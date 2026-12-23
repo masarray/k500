@@ -143,12 +143,15 @@ public final class MainActivity extends Activity implements Session.Ui {
             .setNegativeButton("Cancel",null).setNeutralButton("Reset",(d,w)->{getPreferences(MODE_PRIVATE).edit().remove(key).apply();aliasCache[mode][zone]=null;changed();})
             .setPositiveButton("Save",(d,w)->{String name=input.getText().toString().trim();if(!name.isEmpty()){getPreferences(MODE_PRIVATE).edit().putString(key,name).apply();aliasCache[mode][zone]=name;changed();}}).show();
     }
-    void chooseProPreset(){
-        new AlertDialog.Builder(this).setTitle("4-way crossover · music templates")
-            .setItems(OutputProfile.LABELS,(d,i)->{String f=OutputProfile.PRESETS[i];
-                try(InputStream in=getAssets().open("pro-presets/"+f)){select(Scene.read(in),f);if(f.equals(selectedFile)){selectedName="PRO4 "+f.substring(5,f.length()-5);changed();}}
-                catch(IOException e){message("Cannot read PRO preset");}
-            }).setNegativeButton("Cancel",null).show();
+    boolean outputDlms(){return getPreferences(MODE_PRIVATE).getBoolean("outputDlms",false);}
+    void outputDlms(boolean dlms){getPreferences(MODE_PRIVATE).edit().putBoolean("outputDlms",dlms).apply();}
+    void selectProPreset(int index){
+        if(index<0||index>=OutputProfile.PRESETS.length)return;
+        String f=OutputProfile.PRESETS[index];
+        try(InputStream in=getAssets().open("pro-presets/"+f)){
+            select(Scene.read(in),f);
+            if(f.equals(selectedFile)){selectedName="PRO4 "+f.substring(5,f.length()-5);changed();}
+        }catch(IOException e){message("Cannot read PRO preset");}
     }
     void selectOfficial(String f){try(InputStream in=getAssets().open("presets/"+f)){select(Scene.read(in),f);}catch(IOException e){message("Cannot read preset");}}
     void select(byte[] b,String name){

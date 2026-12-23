@@ -36,22 +36,29 @@ jobs:
           test -s "$sdk/platforms/android-36/android.jar"
           test -x "$sdk/build-tools/35.0.0/aapt2"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+      - name: Download verified Google bundletool
+        run: |
+          set -euo pipefail
+          curl -fL --retry 2 -o "$RUNNER_TEMP/bundletool.jar" 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar'
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$RUNNER_TEMP/bundletool.jar" | sha256sum --check -
       - name: Native protocol regressions
         run: bash android/tests/run-contracts.sh
-      - name: Build and verify FIELD APK
+      - name: Build and verify FIELD APK and unsigned AAB
         env:
+          K500_BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
           K500_ANDROID_OUT: ${{ runner.temp }}/k500-field
         run: |
           test "$(git rev-parse HEAD)" = "${{ github.sha }}"
           bash android/build-field.sh
           cd "$K500_ANDROID_OUT"
-          sha256sum SonKuPik-K500-*-FIELD.apk > SHA256SUMS
+          sha256sum SonKuPik-K500-*-FIELD.apk SonKuPik-K500-*-UNSIGNED.aab > SHA256SUMS
           git -C "$GITHUB_WORKSPACE" rev-parse HEAD > SOURCE_COMMIT
       - uses: actions/upload-artifact@v4
         with:
           name: K500-Android-FIELD-${{ github.sha }}
           path: |
             ${{ runner.temp }}/k500-field/SonKuPik-K500-*-FIELD.apk
+            ${{ runner.temp }}/k500-field/SonKuPik-K500-*-UNSIGNED.aab
             ${{ runner.temp }}/k500-field/SHA256SUMS
             ${{ runner.temp }}/k500-field/SOURCE_COMMIT
           if-no-files-found: error

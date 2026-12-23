@@ -20,7 +20,7 @@ final class PanelView extends View implements Scene.Overlay {
     final String[] mixCaps={"197:6174","197:6207","197:6237","197:6268","197:6299","197:6330","197:6361"};
     int drag=-1,gestureGeneration=-1;float downX,downY;int primary=-1,secondary=-1;
     final byte[][] compare=new byte[9][];boolean lastOnline;int lastEditorGeneration=-1;
-    boolean multiTouch=false,linkPreview=false;
+    boolean multiTouch=false,linkPreview=false,dlmsMode,xoMenu=false;
     private final PrecisionTouch touchX=new PrecisionTouch(),touchY=new PrecisionTouch(),touchQ=new PrecisionTouch();
     private final ResponsePaint responsePaint=new ResponsePaint();
     private final OutputProfile.Curves outputCurves=new OutputProfile.Curves();
@@ -28,9 +28,9 @@ final class PanelView extends View implements Scene.Overlay {
     private final float[][] eqCurves=new float[12][181];
     private final int[][] curveKeys=new int[12][4];
     private static final float XL=310,XR=893,XT=165,XB=307;
-    PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
-    boolean back(){if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen==8){page(5);return true;}if(screen!=0){page(0);return true;}return false;}
-    void page(int n){editor=null;screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
+    PanelView(MainActivity activity,Scene s){super(activity);a=activity;scene=s;dlmsMode=a.outputDlms();root=scene.pages.get(Scene.IDS[0]);setFocusable(true);setContentDescription("K500 control console");}
+    boolean back(){if(xoMenu){xoMenu=false;invalidate();return true;}if(editor!=null){editor=null;invalidate();return true;}if(screen==1&&eqBack!=1){page(eqBack);return true;}if(screen==8){page(5);return true;}if(screen!=0){page(0);return true;}return false;}
+    void page(int n){xoMenu=false;editor=null;screen=n;root=scene.pages.get(Scene.IDS[n]);drag=-1;if(n==1){band=Math.min(band,State.EQ_COUNTS[eqSection]-1);}invalidate();}
     private boolean online(){return a.session.live();}
     private void need(){a.message(online()?"Control not available for this K500 state":"Connect to K500 to control hardware");}
     private void put(String id,String text){texts.put(id,text);}
@@ -57,7 +57,7 @@ final class PanelView extends View implements Scene.Overlay {
     }
     private void bindings(){
         texts.clear();dys.clear();dxs.clear();widths.clear();hidden.clear();
-        boolean now=online();int generation=a.session.editorGeneration();if(now!=lastOnline||generation!=lastEditorGeneration){linkPreview=false;Arrays.fill(compare,null);lastOnline=now;lastEditorGeneration=generation;if(gestureGeneration!=generation){drag=-1;primary=secondary=-1;if(editor!=null)editor.cancel();}}
+        boolean now=online();int generation=a.session.editorGeneration();if(now!=lastOnline||generation!=lastEditorGeneration){linkPreview=false;xoMenu=false;Arrays.fill(compare,null);lastOnline=now;lastEditorGeneration=generation;if(gestureGeneration!=generation){drag=-1;primary=secondary=-1;if(editor!=null)editor.cancel();}}
         m=a.session.state();
         if(screen==0&&m!=null){for(int z=0;z<4;z++)put("197:"+(6271+31*z),a.outputName(m,z));for(int i=0;i<4;i++){String scaleId="197:"+(6261+i*31);put(scaleId,"+12");widths.put(scaleId,22f);}for(int i=0;i<7;i++){
             double v=State.volume(m,i);put(mixValues[i],i<3?Integer.toString((int)v):db(v));Scene.Node cap=root.byId(mixCaps[i]);
@@ -338,19 +338,30 @@ final class PanelView extends View implements Scene.Overlay {
         p.setColor(0xff3c4b50);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.75f);c.drawRoundRect(270,59,924,397,5,5,p);p.setStyle(Paint.Style.FILL);
         outputBox(c,8,59,260,397,0xff131d21);
         drawText(c,"OUTPUT GROUPS",134,78,12,0xffb7c7cd);
-        drawHardwareKey(c,19,84,230,31,"PRO PRESETS · 4-WAY",false,accent);
+        drawOutputControl(c,19,87,130,116,"KTV",!dlmsMode);
+        drawOutputControl(c,138,87,249,116,"DLMS",dlmsMode);
         for(int row=0;row<4;row++){
-            int z=OutputProfile.rowZone(m,row),col=OutputProfile.COLORS[z];float y=123+row*66;
+            int z=OutputProfile.rowZone(dlmsMode,row),col=OutputProfile.COLORS[z];float y=123+row*66;
             outputBox(c,19,y,249,y+60,z==zone?0xff21393d:0xff101a1e);
             p.setColor(col);c.drawRect(19,y+1,22,y+59,p);
             if(z==zone){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawRoundRect(19,y,249,y+60,4,4,p);p.setStyle(Paint.Style.FILL);}
-            drawText(c,a.outputName(m,z),78,y+17,13,col);
-            drawText(c,db(State.volume(m,z+3)),198,y+17,11,col);
-            drawText(c,OutputProfile.PHYSICAL[z]+(z<2?" · L/R":" · MONO"),134,y+33,9,0xff93a7ae);
+            String name=a.outputName(m,z);
+            drawOutputText(c,name,31,y+21,13,col,Paint.Align.LEFT,139);
+            drawOutputText(c,db(State.volume(m,z+3)),237,y+21,12,col,Paint.Align.RIGHT,72);
+            String channel=(name.equalsIgnoreCase(OutputProfile.PHYSICAL[z])?"":OutputProfile.PHYSICAL[z]+" · ")+(z<2?"L/R":"MONO");
+            drawOutputText(c,channel,31,y+43,9,0xff93a7ae,Paint.Align.LEFT,92);
             int ht=read(xoType(z+3,true)),lt=read(xoType(z+3,false));
-            drawText(c,(ht==0?"OFF":hz(f16(xoField(z+3,true))))+" – "+(lt==0?"OFF":hz(f16(xoField(z+3,false)))),134,y+48,10,0xffd2e0e2);
+            drawOutputText(c,(ht==0?"OFF":hz(f16(xoField(z+3,true))))+" – "+(lt==0?"OFF":hz(f16(xoField(z+3,false)))),237,y+43,10,0xffd2e0e2,Paint.Align.RIGHT,126);
         }
-        p.setTypeface(scene.editorTypeface());p.setTextAlign(Paint.Align.LEFT);p.setTextSize(14);p.setColor(accent);c.drawText(a.outputName(m,zone)+" · "+OutputProfile.PHYSICAL[zone]+(zone<2?" L/R":" MONO"),283,83,p);
+        p.setTypeface(scene.editorTypeface());
+        String selectedName=a.outputName(m,zone), physical=OutputProfile.PHYSICAL[zone];
+        drawOutputText(c,selectedName+(selectedName.equalsIgnoreCase(physical)?"":" · "+physical)+(zone<2?" L/R":" MONO"),283,82,14,accent,Paint.Align.LEFT,dlmsMode?300:610);
+        if(OutputProfile.showPresetMenu(dlmsMode)){
+            drawText(c,"ALL OUTPUTS",645,80,10,0xffa6c4c9);
+            String caption="CROSSOVER PRESET";
+            if(a.session.hasPreview())for(int i=0;i<OutputProfile.PRESETS.length;i++)if(OutputProfile.PRESETS[i].equals(a.selectedFile))caption="CROSSOVER · "+(i==0?"2.5K":i==1?"3.0K":"4.0K");
+            drawOutputControl(c,711,65,912,90,caption+"  ▾",xoMenu);
+        }
         String[] labels={"VOLUME",zone<2?"LEFT DELAY":"DELAY",zone<2?"RIGHT DELAY":"EQUIVALENT PATH"};
         String[] values={db(State.volume(m,s)),f16(base)+" ms",zone<2?f16(base+2)+" ms":String.format(Locale.US,"%.2f m",GraphMath.delayMetres(f16(base)))};
         for(int i=0;i<3;i++){float l=282+i*176;outputBox(c,l,94,l+166,132,0xff0d171c);drawText(c,labels[i],l+83,104,9,0xff91a6ac);drawText(c,values[i],l+83,120,14,i==0?accent:i==1?GraphicEditor.HP:GraphicEditor.LP);}
@@ -358,12 +369,38 @@ final class PanelView extends View implements Scene.Overlay {
         outputBox(c,XL,XT,XR,XB,0xff0a1115);
         for(int f:new int[]{20,50,100,200,500,1000,2000,5000,10000,20000}){float x=XL+(XR-XL)*logNorm(f);p.setColor(0xff26343a);p.setStrokeWidth(.6f);c.drawLine(x,XT,x,XB,p);drawText(c,f>=1000?(f/1000)+"k":""+f,x,XB+12,9,0xff8fa6ae);}
         for(int d=0;d>=-60;d-=12){float y=XT-d*(XB-XT)/60;p.setColor(d==0?0xff46636d:0xff29363c);p.setStrokeWidth(.7f);c.drawLine(XL,y,XR,y,p);drawText(c,""+d,294,y,9,0xff95aab0);}
-        for(int z=0;z<4;z++)if(z!=zone)responsePaint.outputCurve(c,XL,XT,XR,XB,outputCurves.get(m,z),OutputProfile.COLORS[z],false);
+        for(int z=0;z<4;z++)if(z!=zone&&OutputProfile.showCurve(dlmsMode,zone,z))responsePaint.outputCurve(c,XL,XT,XR,XB,outputCurves.get(m,z),OutputProfile.COLORS[z],false);
         responsePaint.outputCurve(c,XL,XT,XR,XB,outputCurves.get(m,zone),accent,true);outputCutoff(c,true);outputCutoff(c,false);
         drawText(c,"Drag selected HP / LP",535,334,10,0xff95aab0);
-        if(OutputProfile.pro(m)&&a.session.hasPreview()&&!online())drawHardwareKey(c,748,320,154,24,"LINK EDGES · PREVIEW",linkPreview,accent);
+        if(dlmsMode&&OutputProfile.pro(m)&&a.session.hasPreview()&&!online())drawOutputControl(c,748,320,902,344,"LINK EDGES · PREVIEW",linkPreview);
         String[] keys={"EQ","COMP","ROUTING","FILTERS"};
         for(int i=0;i<4;i++)drawHardwareKey(c,282+i*158,351,148,38,keys[i],false,accent);
+        if(dlmsMode&&xoMenu)drawCrossoverMenu(c);
+    }
+    private void drawOutputControl(Canvas c,float l,float t,float r,float b,String label,boolean active){
+        outputBox(c,l,t,r,b,active?0xff215a56:0xff1e2d33);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(active?1.25f:.8f);p.setColor(active?0xff62e8cf:0xff485e66);
+        c.drawRoundRect(l+.5f,t+.5f,r-.5f,b-.5f,4,4,p);
+        p.setStyle(Paint.Style.FILL);
+        if(active){p.setColor(0xff7af4dc);c.drawRoundRect(l+10,b-3,r-10,b-1,1,1,p);}
+        p.setTypeface(scene.editorTypeface());p.setTextSize(11);
+        drawOutputText(c,label,(l+r)/2,(t+b)/2-(p.ascent()+p.descent())/2*viewport.unit/viewport.body,11,active?0xffefffff:0xffc2d3d7,Paint.Align.CENTER,r-l-14);
+    }
+    private void drawOutputText(Canvas c,String t,float x,float y,float size,int color,Paint.Align align,float maxWidth){
+        p.setShader(null);p.setStyle(Paint.Style.FILL);p.setColor(color);p.setTextAlign(align);p.setTextSize(size);
+        int save=c.save();float sx=viewport.unit/viewport.sx;c.scale(sx,viewport.unit/viewport.body,x,y);
+        float available=maxWidth/sx,w=p.measureText(t);if(w>available)p.setTextSize(Math.max(6,size*available/w));
+        c.drawText(t,x,y,p);c.restoreToCount(save);
+    }
+    private void drawCrossoverMenu(Canvas c){
+        outputBox(c,700,92,915,211,0xff081015);outputBox(c,696,88,912,207,0xff18282e);
+        p.setStyle(Paint.Style.STROKE);p.setColor(0xff54858c);p.setStrokeWidth(1);c.drawRoundRect(696,88,912,207,4,4,p);p.setStyle(Paint.Style.FILL);
+        for(int i=0;i<3;i++){
+            float y=91+i*38;boolean selected=a.session.hasPreview()&&OutputProfile.PRESETS[i].equals(a.selectedFile);
+            if(selected)outputBox(c,700,y,908,y+35,0xff244647);
+            drawOutputText(c,"LR24 · "+(i==0?"2.5 kHz":i==1?"3.0 kHz":"4.0 kHz"),708,y+13,11,selected?0xff75ffdb:0xffd9eeee,Paint.Align.LEFT,191);
+            drawOutputText(c,OutputProfile.LABELS[i].substring(7),708,y+28,9,0xff9bb5b8,Paint.Align.LEFT,191);
+        }
     }
     private void drawText(Canvas c,String t,float x,float y,float size,int color){p.setStyle(Paint.Style.FILL);p.setColor(color);p.setTextSize(size);p.setTextAlign(Paint.Align.CENTER);int save=c.save();c.scale(viewport.unit/viewport.sx,viewport.unit/viewport.body,x,y);c.drawText(t,x,y,p);c.restoreToCount(save);}
     static double[] biquad(double f,double q,double gain,int type){
@@ -482,9 +519,11 @@ final class PanelView extends View implements Scene.Overlay {
         if(screen==3&&inside(x,y,47,117,439,215)){eqPage(7);return;}
         if(screen==3&&y>=338&&y<388){if(x<315)fxDetails(0);else if(x<462)eqPage(7);else fxDetails(1);return;}
         if(screen==4){
-            if(x<260&&y>=84&&y<=115){a.chooseProPreset();return;}
-            if(x<260&&y>=123&&y<387){zone=OutputProfile.rowZone(m,clamp((int)((y-123)/66),0,3));invalidate();return;}
-            if(x>=748&&x<=902&&y>=320&&y<=344&&OutputProfile.pro(m)&&a.session.hasPreview()&&!online()){linkPreview=!linkPreview;invalidate();return;}
+            if(xoMenu){xoMenu=false;if(dlmsMode&&inside(x,y,696,91,912,205)){int index=clamp((int)((y-91)/38),0,2);a.selectProPreset(index);}invalidate();return;}
+            if(inside(x,y,19,87,249,116)){boolean next=x>=134;if(next!=dlmsMode){dlmsMode=next;linkPreview=false;a.outputDlms(next);}invalidate();return;}
+            if(OutputProfile.showPresetMenu(dlmsMode)&&inside(x,y,711,65,912,90)){xoMenu=true;invalidate();return;}
+            if(x<260&&y>=123&&y<387){zone=OutputProfile.rowZone(dlmsMode,clamp((int)((y-123)/66),0,3));invalidate();return;}
+            if(dlmsMode&&x>=748&&x<=902&&y>=320&&y<=344&&OutputProfile.pro(m)&&a.session.hasPreview()&&!online()){linkPreview=!linkPreview;invalidate();return;}
             if(y>=351&&y<=390&&x>=282&&x<=914){outputDetail(clamp((int)((x-282)/158),0,3));return;}
             if(y>=94&&y<=132&&x>=282&&x<=448){scalar(sectionName(zone+3)+" · LEVEL",param("LEVEL","0.5dB",State.OUTPUT_MIN_HALF_DB,State.OUTPUT_MAX_HALF_DB,GraphicEditor.AMBER,false,()->(int)(State.volume(m,zone+3)*2),(v,end)->volume(zone+3,v/2.0,end)));return;}
             if(y>=94&&y<=132&&x>=458&&x<800){if(zone<2||x<624)delay(x<624?0:1);return;}
@@ -541,6 +580,7 @@ final class PanelView extends View implements Scene.Overlay {
             int nearest=-1;float dist=22*22;for(int i=0;i<State.EQ_COUNTS[eqSection];i++){float dx=(eqX(i)-x)*viewport.sx/viewport.unit,dy=(eqY(i)-y)*viewport.body/viewport.unit;float d=dx*dx+dy*dy;if(d<dist||(d==dist&&i==band)){dist=d;nearest=i;}}if(nearest<0)return -1;band=nearest;invalidate();return 50;}
         if(screen==2&&x>=20&&x<=246){if(y>=293&&y<=321)return 20;if(y>=340&&y<=367)return 21;}
         if(screen==3&&y>=260&&y<=333){int i=x<462?0:4;float xx=x<462?x:x-462;if(xx>=242)i++;else if(xx<20)return -1;if(y>=300)i+=2;return 30+i;}
+        if(screen==4&&xoMenu)return -1;
         if(screen==4&&m!=null&&x>=XL-15&&x<=XR+15&&y>=136&&y<=XB+4){
             float dh=Math.abs(x-outputHandleX(true))+2*Math.abs(y-outputLabelY(true)),dl=Math.abs(x-outputHandleX(false))+2*Math.abs(y-outputLabelY(false));
             boolean hp=y<XT?dh<=dl:Math.abs(x-outputX(true))<=Math.abs(x-outputX(false));
@@ -564,7 +604,7 @@ final class PanelView extends View implements Scene.Overlay {
         if(drag==40||drag==41){boolean hp=drag==40;int section=zone+3;
             int f=fromLog((x-XL)/(XR-XL));
             if(m!=null&&f!=f16(xoField(section,hp))){
-                if(linkPreview&&a.session.linkPreviewEdge(zone,hp,f)){m=a.session.state();invalidate();}
+                if(dlmsMode&&linkPreview&&a.session.linkPreviewEdge(zone,hp,f)){m=a.session.state();invalidate();}
                 else crossover(section,hp,f,read(xoType(section,hp)),end);
             }return;
         }

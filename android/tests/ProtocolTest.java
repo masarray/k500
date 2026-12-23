@@ -142,6 +142,17 @@ public final class ProtocolTest {
                 byte[] copy=b.clone();copy[0]^=1;try{State.slot(copy);throw new AssertionError("corrupt donor accepted");}catch(IllegalArgumentException expected){}
             }
         }}
+        for(int selected=0;selected<4;selected++)for(int zMode=0;zMode<4;zMode++){
+            check(OutputProfile.showCurve(false,selected,zMode)==(selected==zMode),"KTV draws selected curve only");
+            check(OutputProfile.showCurve(true,selected,zMode),"DLMS draws all four curves");
+            check(OutputProfile.rowZone(false,zMode)==zMode&&OutputProfile.rowZone(true,zMode)==3-zMode,"mode maps display rows to physical IDs");
+        }
+        check(!OutputProfile.showPresetMenu(false)&&OutputProfile.showPresetMenu(true),"preset dropdown exclusive to DLMS");
+        for(int color:OutputProfile.COLORS){
+            check((OutputProfile.strokeColor(color,true)>>>24)==255,"active crossover opaque");
+            check((OutputProfile.strokeColor(color,false)>>>24)==76,"other crossover stroke transparent");
+        }
+        check(OutputProfile.ACTIVE_FILL_ALPHA>OutputProfile.INACTIVE_FILL_ALPHA,"active fill emphasized");
         if(args.length>1){
             int[][] edges={{35,90,250,2500},{40,100,300,3000},{45,110,350,4000}};
             for(int i=0;i<OutputProfile.PRESETS.length;i++){

@@ -9,6 +9,18 @@ final class OutputProfile {
     static final int[] COLORS={0xff4ba7ff,0xff42e7ba,0xffff9253,0xfff4d959};
     static final String[] PRESETS={"PRO4_2.5K.k500","PRO4_3.0K.k500","PRO4_4.0K.k500"};
     static final String[] LABELS={"LR24 · 35 / 90 / 250 / 2500 Hz","LR24 · 40 / 100 / 300 / 3000 Hz","LR24 · 45 / 110 / 350 / 4000 Hz"};
+    // UI view only: neither mode can mutate native memory or send a packet.
+    static boolean showCurve(boolean dlms,int selected,int zone){return dlms||zone==selected;}
+    static int rowZone(boolean dlms,int row){return dlms?3-row:row;}
+    static boolean showPresetMenu(boolean dlms){return dlms;}
+    static final int ACTIVE_STROKE_ALPHA=255, INACTIVE_STROKE_ALPHA=76;
+    static final int ACTIVE_FILL_ALPHA=86, INACTIVE_FILL_ALPHA=22;
+    static int strokeColor(int col,boolean selected){
+        int rgb=col&0xffffff;
+        if(selected){int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
+            rgb=((r+(255-r)/3)<<16)|((g+(255-g)/3)<<8)|(b+(255-b)/3);}
+        return ((selected?ACTIVE_STROKE_ALPHA:INACTIVE_STROKE_ALPHA)<<24)|rgb;
+    }
     static boolean pro(byte[] memory){return memory!=null&&memory.length>=0x290&&memory[0x280]==80&&memory[0x281]==82&&memory[0x282]==79&&memory[0x283]==52&&memory[0x284]==32;}
     static String name(byte[] memory,int zone){return (pro(memory)?FOUR_WAY:PHYSICAL)[zone];}
     static int rowZone(byte[] memory,int row){return pro(memory)?3-row:row;}
